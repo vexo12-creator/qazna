@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-obsidian: #090909;
+  --color-graphite: #151515;
+  --color-graphite-light: #1C1C1C;
+  --color-hairline: #242424;
+  --color-gold: #E7B94D;
+  --color-gold-bright: #F3CC6C;
+  --color-gold-deep: #A67B1F;
+  --color-ivory: #F5F5F5;
+  --color-muted: #888888;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #090909;
+    color: #F5F5F5;
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: "Outfit", system-ui, sans-serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Custom thin dark scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #090909;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #272727;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3a3a3a;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.app-bg { background: radial-gradient(90% 45% at 50% 0%, #1d180c 0%, #090909 70%) fixed #090909; }
+.coin-3d { box-shadow: 0 10px 0 #6b4c10, 0 14px 0 #3d2a06, 0 30px 60px #000c, inset 0 0 0 3px #7a5610; -webkit-touch-callout: none; border-color: #E7B94D; }
+.coin-3d::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; box-shadow: inset 0 0 28px #000a, inset 0 3px 2px #fff5; }
+.coin-ring { position: absolute; inset: -16px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(transparent 0 55%, #E7B94D 80%, #fff1bd 85%, transparent 100%);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+  animation: spin 5s linear infinite; }
+.eq { height: 100%; animation: eq .9s ease-in-out infinite alternate; transform-origin: bottom; }
+@keyframes eq { from { transform: scaleY(.25) } to { transform: scaleY(1) } }
+@keyframes spin { to { transform: rotate(1turn) } }
+@media (prefers-reduced-motion: reduce) { .coin-ring, .eq { animation: none } }
