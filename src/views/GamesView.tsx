@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Check,
   Coins,
-  ExternalLink,
   Gamepad2,
   Maximize2,
   Minimize2,
@@ -35,10 +34,7 @@ interface RewardResponse {
   dailyLimit: number;
 }
 
-function iframeSrc(key: GameKey, owned: Set<string>): string {
-  if (key === 'street') {
-    return `/games/street/index.html${owned.has('game:street:nitro') ? '?nitro=1' : ''}`;
-  }
+function iframeSrc(owned: Set<string>): string {
   return `/games/chess/index.html${owned.has('game:chess:easy') ? '?easy=1' : ''}`;
 }
 
@@ -232,38 +228,6 @@ export function GamesView() {
               </div>
             </div>
           ))}
-          <a
-            href="https://krunker.io"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-2xl border border-[#232323] overflow-hidden bg-[#121212] flex flex-col"
-          >
-            <div
-              className="relative h-36 flex items-end p-4"
-              style={{ background: 'radial-gradient(120% 120% at 15% 10%, #7f1d1d, #111827)' }}
-            >
-              <span className="absolute right-4 top-3 text-5xl drop-shadow-lg select-none">🔫</span>
-              <div>
-                <div className="font-display text-xl font-bold text-white">Krunker.io</div>
-                <div className="text-[11px] text-white/75">Brauzerdagi 3D otishma · onlayn</div>
-              </div>
-            </div>
-            <div className="p-4 flex flex-col gap-3 flex-1">
-              <p className="text-sm text-[#b5b5b5] leading-relaxed">
-                Mashhur onlayn 3D otishma o‘yini. Krunker sayti o‘zini boshqa sayt ichida ochishga ruxsat bermaydi,
-                shuning uchun u yangi oynada ochiladi.
-              </p>
-              <div className="text-[11px] text-[#9a9a9a] bg-[#181818] border border-[#262626] rounded-lg px-2.5 py-1.5">
-                Tashqi o‘yin — QAZNA coinlari bu o‘yinda ishlamaydi
-              </div>
-              <div className="flex items-center justify-between mt-auto pt-1">
-                <span className="text-[11px] text-[#888888]">krunker.io</span>
-                <span className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-[#E7B94D] text-[#090909] text-sm font-semibold">
-                  <ExternalLink className="w-4 h-4" /> Yangi oynada ochish
-                </span>
-              </div>
-            </div>
-          </a>
         </div>
       </div>
     );
@@ -316,7 +280,7 @@ export function GamesView() {
           {runId > 0 && meta.embed && (
             <iframe
               key={runId}
-              src={iframeSrc(meta.key, owned)}
+              src={iframeSrc(owned)}
               title={meta.title}
               className="absolute inset-0 w-full h-full border-0 bg-black"
               allow="autoplay; fullscreen; gamepad"

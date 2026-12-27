@@ -76,11 +76,9 @@ function fail(msg, status = 400) {
 // ---------- Gaming: o‘yin mukofoti va buyumlari ----------
 // Ball → coin: ball / div, bitta o‘yin uchun perRun, kunlik daily limit.
 export const GAME_RULES = {
-  street: { div: 4, perRun: 1500, daily: 6000, title: 'Ko‘cha poygasi 3D' },
   chess: { div: 1, perRun: 1200, daily: 5000, title: 'Shaxmat 3D' },
 };
 export const GAME_ITEMS = {
-  street: { double: 6000, nitro: 4000 },
   chess: { double: 6000, easy: 4000 },
 };
 

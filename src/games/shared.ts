@@ -1,5 +1,5 @@
 // Gaming: umumiy turlar
-export type GameKey = 'street' | 'chess';
+export type GameKey = 'chess';
 
 export interface GameProps {
   owned: Set<string>;
