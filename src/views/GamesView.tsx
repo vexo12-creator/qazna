@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   Coins,
+  ExternalLink,
   Gamepad2,
   Maximize2,
   Minimize2,
@@ -17,9 +18,6 @@ import { errorText, rpc } from '../lib/api';
 import { formatCoins } from '../lib/economy';
 import { GAME_META, estimateGameCoins, gameMeta, type GameMeta } from '../lib/games';
 import type { GameKey } from '../games/shared';
-import { RacerGame } from '../games/RacerGame';
-import { ShooterGame } from '../games/ShooterGame';
-import { HoopsGame } from '../games/HoopsGame';
 import type { UserProfile } from '../types/domain';
 
 interface RewardResult {
@@ -35,6 +33,13 @@ interface RewardResponse {
   reward: number;
   dailyLeft: number;
   dailyLimit: number;
+}
+
+function iframeSrc(key: GameKey, owned: Set<string>): string {
+  if (key === 'street') {
+    return `/games/street/index.html${owned.has('game:street:nitro') ? '?nitro=1' : ''}`;
+  }
+  return `/games/chess/index.html${owned.has('game:chess:easy') ? '?easy=1' : ''}`;
 }
 
 const bestKey = (k: GameKey) => `qazna_game_best_${k}`;
@@ -57,6 +62,7 @@ export function GamesView() {
   const [isFull, setIsFull] = useState(false);
   const [bests, setBests] = useState<Record<string, number>>({});
   const shellRef = useRef<HTMLDivElement>(null);
+  const endedRef = useRef(false);
 
   const owned = useMemo(() => new Set(profile?.inventory ?? []), [profile?.inventory]);
   const meta: GameMeta | null = active ? gameMeta(active) : null;
@@ -79,6 +85,7 @@ export function GamesView() {
     setShopOpen(false);
     setResult(null);
     setScore(0);
+    endedRef.current = false;
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -101,6 +108,7 @@ export function GamesView() {
     setShopOpen(false);
     setResult(null);
     setScore(0);
+    endedRef.current = false;
     setRunId((n) => n + 1);
   };
 
@@ -124,9 +132,30 @@ export function GamesView() {
     }
   };
 
+  useEffect(() => {
+    if (!active || !meta?.embed) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      const d = e.data as { source?: string; type?: string; score?: number; message?: string } | null;
+      if (!d || d.source !== 'qazna-game') return;
+      if (d.type === 'end' && typeof d.score === 'number' && !endedRef.current) {
+        endedRef.current = true;
+        const s = Math.max(0, Math.round(d.score));
+        setScore(s);
+        void handleEnd(active, s);
+      } else if (d.type === 'info' && d.message) {
+        notify(d.message, 'info');
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, meta]);
+
   const replay = () => {
     setResult(null);
     setScore(0);
+    endedRef.current = false;
     setRunId((n) => n + 1);
   };
 
@@ -203,6 +232,38 @@ export function GamesView() {
               </div>
             </div>
           ))}
+          <a
+            href="https://krunker.io"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-2xl border border-[#232323] overflow-hidden bg-[#121212] flex flex-col"
+          >
+            <div
+              className="relative h-36 flex items-end p-4"
+              style={{ background: 'radial-gradient(120% 120% at 15% 10%, #7f1d1d, #111827)' }}
+            >
+              <span className="absolute right-4 top-3 text-5xl drop-shadow-lg select-none">🔫</span>
+              <div>
+                <div className="font-display text-xl font-bold text-white">Krunker.io</div>
+                <div className="text-[11px] text-white/75">Brauzerdagi 3D otishma · onlayn</div>
+              </div>
+            </div>
+            <div className="p-4 flex flex-col gap-3 flex-1">
+              <p className="text-sm text-[#b5b5b5] leading-relaxed">
+                Mashhur onlayn 3D otishma o‘yini. Krunker sayti o‘zini boshqa sayt ichida ochishga ruxsat bermaydi,
+                shuning uchun u yangi oynada ochiladi.
+              </p>
+              <div className="text-[11px] text-[#9a9a9a] bg-[#181818] border border-[#262626] rounded-lg px-2.5 py-1.5">
+                Tashqi o‘yin — QAZNA coinlari bu o‘yinda ishlamaydi
+              </div>
+              <div className="flex items-center justify-between mt-auto pt-1">
+                <span className="text-[11px] text-[#888888]">krunker.io</span>
+                <span className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-[#E7B94D] text-[#090909] text-sm font-semibold">
+                  <ExternalLink className="w-4 h-4" /> Yangi oynada ochish
+                </span>
+              </div>
+            </div>
+          </a>
         </div>
       </div>
     );
@@ -252,28 +313,14 @@ export function GamesView() {
 
         {/* O‘yin maydoni */}
         <div className="relative flex-1 min-h-0">
-          {runId > 0 && meta.key === 'racer' && (
-            <RacerGame
+          {runId > 0 && meta.embed && (
+            <iframe
               key={runId}
-              owned={owned}
-              onScore={setScore}
-              onEnd={(s) => void handleEnd('racer', s)}
-            />
-          )}
-          {runId > 0 && meta.key === 'shooter' && (
-            <ShooterGame
-              key={runId}
-              owned={owned}
-              onScore={setScore}
-              onEnd={(s) => void handleEnd('shooter', s)}
-            />
-          )}
-          {runId > 0 && meta.key === 'hoops' && (
-            <HoopsGame
-              key={runId}
-              owned={owned}
-              onScore={setScore}
-              onEnd={(s) => void handleEnd('hoops', s)}
+              src={iframeSrc(meta.key, owned)}
+              title={meta.title}
+              className="absolute inset-0 w-full h-full border-0 bg-black"
+              allow="autoplay; fullscreen; gamepad"
+              allowFullScreen
             />
           )}
 

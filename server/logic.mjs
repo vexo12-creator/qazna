@@ -76,14 +76,12 @@ function fail(msg, status = 400) {
 // ---------- Gaming: o‘yin mukofoti va buyumlari ----------
 // Ball → coin: ball / div, bitta o‘yin uchun perRun, kunlik daily limit.
 export const GAME_RULES = {
-  racer: { div: 2, perRun: 1200, daily: 6000, title: 'Poyga' },
-  shooter: { div: 3, perRun: 1200, daily: 6000, title: 'Snayper' },
-  hoops: { div: 5, perRun: 1000, daily: 5000, title: 'Basketbol' },
+  street: { div: 4, perRun: 1500, daily: 6000, title: 'Ko‘cha poygasi 3D' },
+  chess: { div: 1, perRun: 1200, daily: 5000, title: 'Shaxmat 3D' },
 };
 export const GAME_ITEMS = {
-  racer: { shield: 2500, double: 6000, gold: 9000 },
-  shooter: { scope: 2500, double: 6000, time: 4000 },
-  hoops: { line: 2500, double: 6000, balls: 4000 },
+  street: { double: 6000, nitro: 4000 },
+  chess: { double: 6000, easy: 4000 },
 };
 
 export function profileOut(row, user) {
