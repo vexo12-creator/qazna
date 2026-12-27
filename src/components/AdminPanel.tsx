@@ -117,20 +117,25 @@ async function fileToBackgroundDataUrl(file: File): Promise<string> {
     im.onerror = () => reject(new Error('Rasm ochilmadi.'));
     im.src = raw;
   });
-  const maxSide = 1600;
-  const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
-  const w = Math.max(1, Math.round((img.width || 1) * scale));
-  const h = Math.max(1, Math.round((img.height || 1) * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return raw;
-  ctx.drawImage(img, 0, 0, w, h);
-  let out = canvas.toDataURL('image/jpeg', 0.82);
-  for (const q of [0.7, 0.58, 0.45, 0.32, 0.22]) {
-    if (out.length <= 1_350_000) break;
-    out = canvas.toDataURL('image/jpeg', q);
+  // Sayt tez ochilishi uchun rasm kichik bo‘lishi kerak: maksimum ~550KB (base64 ~740K belgi).
+  const TARGET = 740_000;
+  let out = raw;
+  for (const maxSide of [1280, 1024, 800]) {
+    const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || 1) * scale));
+    const h = Math.max(1, Math.round((img.height || 1) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return raw;
+    ctx.drawImage(img, 0, 0, w, h);
+    out = canvas.toDataURL('image/jpeg', 0.78);
+    for (const q of [0.66, 0.55, 0.45, 0.36, 0.28]) {
+      if (out.length <= TARGET) break;
+      out = canvas.toDataURL('image/jpeg', q);
+    }
+    if (out.length <= TARGET) break;
   }
   return out;
 }
@@ -400,7 +405,7 @@ export function AdminPanel() {
     setBgUploading(true);
     try {
       const dataUrl = await fileToBackgroundDataUrl(file);
-      if (dataUrl.length > 1_900_000) return notify('Rasm juda katta. Boshqa rasm tanlang.', 'error');
+      if (dataUrl.length > 1_000_000) return notify('Rasm juda katta. Boshqa rasm tanlang.', 'error');
       setBgImage(dataUrl);
       setBgType('image');
       notify('Rasm yuklandi. Saqlashni unutmang.', 'success');

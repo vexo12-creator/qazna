@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckSquare,
@@ -27,7 +27,7 @@ import { ProfileView } from './views/ProfileView';
 import { TapView } from './views/TapView';
 import { TasksView } from './views/TasksView';
 
-const SPARKS = Array.from({ length: 18 }, (_, i) => ({
+const SPARKS = Array.from({ length: 12 }, (_, i) => ({
   left: (i * 37 + 11) % 100,
   size: 3 + (i % 4),
   duration: 11 + (i % 7) * 2,
@@ -55,6 +55,15 @@ function PlatformShell() {
     settings,
   } = useApp();
 
+  useEffect(() => {
+    const sync = () => {
+      document.body.classList.toggle('qz-paused', document.visibilityState === 'hidden');
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
+
   const bgType = settings?.backgroundType || 'default';
   const bgImage = (settings?.backgroundImage || '').trim();
   let bgStyle: CSSProperties | undefined;
@@ -64,7 +73,6 @@ function PlatformShell() {
       backgroundImage: `linear-gradient(rgba(9,9,9,0.66), rgba(9,9,9,0.86)), url("${bgImage}")`,
       backgroundSize: 'cover',
       backgroundPosition: 'center',
-      backgroundAttachment: 'fixed',
     };
   } else if (bgType === 'color') {
     bgStyle = { backgroundColor: settings?.backgroundColor || '#090909' };
@@ -100,7 +108,7 @@ function PlatformShell() {
       </div>
 
       {/* Top Bar Contract: 3 clean zones (Wordmark — 5 nav links — 1 primary action) */}
-      <header className="qz-header-line sticky top-0 z-30 h-14 bg-[#090909]/85 backdrop-blur-xl border-b border-[#1E1E1E]">
+      <header className="qz-header-line sticky top-0 z-30 h-14 bg-[#090909] border-b border-[#1E1E1E]">
         <div className="w-full max-w-6xl h-full mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           <button
             onClick={() => setActiveTab('tap')}
@@ -159,10 +167,10 @@ function PlatformShell() {
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 18, scale: 0.985, filter: 'blur(6px)' }}
-            animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, y: -12, scale: 0.985, filter: 'blur(6px)' }}
-            transition={{ duration: 0.3, ease: [0.16, 1.3, 0.3, 1] }}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
             {activeTab === 'tap' && <TapView />}
             {activeTab === 'boost' && <BoostView />}
@@ -176,7 +184,7 @@ function PlatformShell() {
       {/* Mobile Fixed 5-Tab Bottom Navigation (under 15% viewport height) */}
       <nav
         aria-label="Asosiy navigatsiya"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0E0E0E]/95 backdrop-blur-lg border-t border-[#1F1F1F] pb-safe"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0E0E0E] border-t border-[#1F1F1F] pb-safe"
       >
         <div className="grid grid-cols-5 items-center h-16">
           {NAV_ITEMS.map((item) => {

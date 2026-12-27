@@ -79,34 +79,36 @@
 
 /* ================= QAZNA kuchli animatsiya tizimi ================= */
 
-/* Doimiy orqa fon effektlari: aurora orblari, harakatlanuvchi panjara, uchqunlar */
-.qz-fx { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.qz-orb { position: absolute; border-radius: 9999px; filter: blur(64px); opacity: .55; mix-blend-mode: screen; will-change: transform; }
+/* Doimiy orqa fon effektlari: aurora orblari, harakatlanuvchi panjara, uchqunlar.
+   Yengil usul: blur va blend rejimi yo'q, faqat GPU transform animatsiyalari. */
+.qz-fx { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; contain: layout paint; }
+.qz-orb { position: absolute; border-radius: 9999px; opacity: .42; will-change: transform; transform: translateZ(0); }
 .qz-orb-1 {
-  width: 58vmax; height: 58vmax; left: -18vmax; top: -22vmax;
-  background: radial-gradient(circle at 35% 35%, rgba(231, 185, 77, .85), rgba(231, 185, 77, 0) 66%);
+  width: 46vmax; height: 46vmax; left: -14vmax; top: -18vmax;
+  background: radial-gradient(circle, rgba(231, 185, 77, .75) 0%, rgba(231, 185, 77, .28) 42%, rgba(231, 185, 77, 0) 70%);
   animation: qz-drift-a 15s ease-in-out infinite alternate;
 }
 .qz-orb-2 {
-  width: 52vmax; height: 52vmax; right: -20vmax; top: 8vmax;
-  background: radial-gradient(circle at 60% 40%, rgba(243, 150, 40, .7), rgba(243, 150, 40, 0) 66%);
+  width: 42vmax; height: 42vmax; right: -16vmax; top: 10vmax;
+  background: radial-gradient(circle, rgba(243, 150, 40, .62) 0%, rgba(243, 150, 40, .22) 44%, rgba(243, 150, 40, 0) 70%);
   animation: qz-drift-b 19s ease-in-out infinite alternate;
 }
 .qz-orb-3 {
-  width: 62vmax; height: 62vmax; left: 8vmax; bottom: -34vmax;
-  background: radial-gradient(circle at 50% 50%, rgba(70, 120, 255, .55), rgba(70, 120, 255, 0) 68%);
+  width: 50vmax; height: 50vmax; left: 10vmax; bottom: -28vmax;
+  background: radial-gradient(circle, rgba(70, 120, 255, .48) 0%, rgba(70, 120, 255, .16) 44%, rgba(70, 120, 255, 0) 72%);
   animation: qz-drift-c 23s ease-in-out infinite alternate;
 }
 .qz-grid {
-  position: absolute; inset: -40%;
+  position: absolute; inset: -10% 0;
   background-image:
-    linear-gradient(rgba(255, 255, 255, .055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, .055) 1px, transparent 1px);
+    linear-gradient(rgba(255, 255, 255, .045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, .045) 1px, transparent 1px);
   background-size: 58px 58px;
-  transform: perspective(700px) rotateX(48deg);
-  mask-image: radial-gradient(ellipse 70% 60% at 50% 38%, #000 15%, transparent 78%);
-  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 38%, #000 15%, transparent 78%);
+  mask-image: radial-gradient(ellipse 70% 55% at 50% 40%, #000 12%, transparent 74%);
+  -webkit-mask-image: radial-gradient(ellipse 70% 55% at 50% 40%, #000 12%, transparent 74%);
+  will-change: transform;
   animation: qz-grid-move 18s linear infinite;
+  animation-direction: alternate;
 }
 .qz-spark {
   position: absolute; bottom: -10px; border-radius: 50%;
@@ -136,8 +138,8 @@
   100% { transform: translate3d(-8vmax, -4vmax, 0) scale(.95); }
 }
 @keyframes qz-grid-move {
-  from { background-position: 0 0, 0 0; }
-  to { background-position: 0 58px, 58px 0; }
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, 58px, 0); }
 }
 @keyframes qz-rise {
   0% { transform: translate3d(0, 0, 0) scale(.6); opacity: 0; }
@@ -185,14 +187,14 @@
 /* Navigatsiya va header nafasi */
 .qz-header-line { position: relative; }
 .qz-header-line::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+  content: ""; position: absolute; left: 0; bottom: -1px; height: 1px; width: 100%;
   background: linear-gradient(90deg, transparent, #E7B94D, #FFF3C4, #E7B94D, transparent);
-  background-size: 200% 100%;
-  animation: qz-line-slide 4s linear infinite;
+  will-change: transform;
+  animation: qz-line-slide 3.2s linear infinite;
 }
 @keyframes qz-line-slide {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
 }
 .qz-float { animation: qz-float-y 4.5s ease-in-out infinite; }
 @keyframes qz-float-y {
@@ -204,6 +206,18 @@
   0% { transform: scale(.9); opacity: 0; }
   100% { transform: scale(1); opacity: 1; }
 }
+
+/* Telefonda kamroq zarrachа: faqat birinchi 6 tasi */
+@media (max-width: 767px) {
+  .qz-spark:nth-child(n+8) { display: none; }
+}
+
+/* Sahifa fonda qolganda animatsiyalar to'xtaydi — batareya va protsessor tejaladi */
+body.qz-paused .qz-fx *,
+body.qz-paused .qz-shine,
+body.qz-paused .qz-glow,
+body.qz-paused .qz-glow::after,
+body.qz-paused .qz-header-line::after { animation-play-state: paused !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .coin-ring, .eq, .qz-orb, .qz-grid, .qz-spark, .qz-scan, .qz-shine, .qz-glow, .qz-glow::after, .qz-header-line::after, .qz-float, .qz-pop { animation: none !important; }
