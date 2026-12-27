@@ -1,10 +1,11 @@
 // QAZNA — o'z serverimiz: REST API + statik sayt (dist). Supabase kerak emas.
+// Vercel'da api/index.mjs orqali, lokalda node server/index.mjs orqali ishlaydi.
 import http from 'node:http';
 import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDb, tx } from './db.mjs';
+import { openDbFromEnv } from './db.mjs';
 import { Store, privateOut, iso, normCode, envGet } from './logic.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -58,15 +59,12 @@ const MIME = {
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2',
 };
 
+function apiError(msg, status = 400) {
+  return Object.assign(new Error(msg), { status });
+}
+
 export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
-  const store = new Store(db);
   const columnCache = new Map();
-  const columnsOf = (table) => {
-    if (!columnCache.has(table)) {
-      columnCache.set(table, db.prepare(`PRAGMA table_info("${table}")`).all().map((c) => c.name));
-    }
-    return columnCache.get(table);
-  };
 
   const send = (res, status, body, headers = {}) => {
     const payload = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body ?? null);
@@ -80,7 +78,7 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
       let size = 0;
       req.on('data', (c) => {
         size += c.length;
-        if (size > 2 * 1024 * 1024) { reject(Object.assign(new Error('So‘rov juda katta.'), { status: 413 })); req.destroy(); return; }
+        if (size > 2 * 1024 * 1024) { reject(apiError('So‘rov juda katta.', 413)); req.destroy(); return; }
         chunks.push(c);
       });
       req.on('end', () => {
@@ -88,292 +86,11 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
         try {
           resolveBody(JSON.parse(Buffer.concat(chunks).toString('utf8')));
         } catch {
-          reject(Object.assign(new Error('JSON noto‘g‘ri.'), { status: 400 }));
+          reject(apiError('JSON noto‘g‘ri.', 400));
         }
       });
       req.on('error', reject);
     });
-
-  const authOf = (req) => {
-    const h = req.headers.authorization || '';
-    const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
-    const user = store.userByToken(token);
-    return { token, user };
-  };
-
-  const requireAuth = (req) => {
-    const { token, user } = authOf(req);
-    if (!user) throw Object.assign(new Error('Avval QAZNA hisobiga kiring.'), { status: 401 });
-    return { token, user };
-  };
-
-  const dbScope = (table, user) => {
-    if (PUBLIC_READ.has(table) && table !== 'profiles') return { sql: '', params: [] };
-    if (table === 'profiles') return { sql: '', params: [] };
-    if (!AUTH_TABLES.has(table)) throw Object.assign(new Error('Jadval mavjud emas.'), { status: 404 });
-    if (!user) return { deny: true };
-    const uid = user.id;
-    if (store.isAdmin(uid)) return { sql: '', params: [] };
-    if (table === 'private_info' || table === 'transactions') return { sql: 'uid_scope = ?', params: [uid], map: table === 'transactions' ? ['userId'] : ['uid'] };
-    if (table === 'orders') return { sql: 'buyerUid = ?', params: [uid] };
-    if (table === 'referrals') return { sql: '(referrerUid = ? or referredUid = ?)', params: [uid, uid] };
-    if (table === 'quiz_attempts') return { sql: '(takerUid = ? or quizId in (select id from quizzes where creatorUid = ?))', params: [uid, uid] };
-    if (table === 'clan_messages') return { sql: 'clanId in (select clanId from clan_members where uid = ?)', params: [uid] };
-    return { deny: true };
-  };
-
-  const listRows = (table, search, user) => {
-    if (!AUTH_TABLES.has(table)) throw Object.assign(new Error('Jadval mavjud emas.'), { status: 404 });
-    const cols = columnsOf(table);
-    const scope = dbScope(table, user);
-    if (scope.deny) return { rows: [], count: 0 };
-    const where = [];
-    const params = [];
-    let scopeSql = scope.sql;
-    if (scope.map) scopeSql = scopeSql.replace('uid_scope', `"${scope.map[0]}"`);
-    if (scopeSql) { where.push(`(${scopeSql})`); params.push(...scope.params); }
-    for (const [k, v] of search.entries()) {
-      if (!k.startsWith('eq.')) continue;
-      const col = k.slice(3);
-      if (!cols.includes(col)) continue;
-      where.push(`"${col}" = ?`);
-      params.push(BOOL_COLS.has(col) && (v === 'true' || v === 'false') ? (v === 'true' ? 1 : 0) : v);
-    }
-    const order = search.get('order');
-    let orderSql = '';
-    if (order) {
-      const [col, dir] = order.split('.');
-      if (cols.includes(col)) orderSql = ` order by "${col}" ${dir === 'desc' ? 'desc' : 'asc'}`;
-    }
-    const limitRaw = Number(search.get('limit') || 0);
-    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : '';
-    const whereSql = where.length ? ` where ${where.join(' and ')}` : '';
-    if (search.get('head') === '1' || search.get('count') === '1') {
-      const count = db.prepare(`select count(*) as c from "${table}"${whereSql}`).get(...params).c;
-      return { rows: [], count };
-    }
-    let rows = db.prepare(`select * from "${table}"${whereSql}${orderSql}${limit ? ` limit ${limit}` : ''}`).all(...params).map((r) => ({ ...r }));
-    if (table === 'quizzes') rows = rows.map((r) => ({ ...r, active: Boolean(r.active), questions: JSON.parse(r.questions) }));
-    if (table === 'private_info') rows = rows.map((r) => privateOut(r));
-    return { rows, count: null };
-  };
-
-  const cleanValue = (col, value) => {
-    if (value === undefined) return undefined;
-    if (value === null) return null;
-    if (BOOL_COLS.has(col)) return typeof value === 'boolean' ? (value ? 1 : 0) : value ? 1 : 0;
-    if (typeof value === 'boolean') return value ? 1 : 0;
-    if (typeof value === 'object') return JSON.stringify(value);
-    return value;
-  };
-
-  const insertRow = (table, raw, user) => {
-    if (!ADMIN_INSERT.has(table)) throw Object.assign(new Error('Bu amal taqiqlangan.'), { status: 403 });
-    if (!store.isAdmin(user.id)) throw Object.assign(new Error('Faqat administrator uchun.'), { status: 403 });
-    const cols = columnsOf(table);
-    const row = { ...raw };
-    const t = iso();
-    if (table === 'tasks') {
-      row.id = row.id || randomUUID();
-      row.createdAt = row.createdAt || t;
-      row.active = row.active ?? 1;
-      row.sortOrder = row.sortOrder ?? 0;
-    } else if (table === 'auctions') {
-      row.id = row.id || randomUUID();
-      row.createdAt = row.createdAt || t;
-      row.bidCount = row.bidCount ?? 0;
-      row.status = row.status || 'live';
-      if (!row.minStep) row.minStep = Math.max(100, Math.round(row.startPrice * 0.05));
-      if (!row.currentBid) row.currentBid = row.startPrice;
-    } else if (table === 'promo_codes') {
-      row.usedCount = row.usedCount ?? 0;
-      row.active = row.active ?? 1;
-      row.createdAt = row.createdAt || t;
-    } else if (table === 'admin_logs') {
-      row.adminUid = user.id;
-      row.createdAt = row.createdAt || t;
-      row.adminEmail = row.adminEmail || '';
-    } else {
-      row.createdAt = row.createdAt || t;
-    }
-    const keys = Object.keys(row).filter((k) => cols.includes(k));
-    if (!keys.length) throw Object.assign(new Error('Bo‘sh yozuv.'), { status: 400 });
-    let insertRes;
-    try {
-      insertRes = db.prepare(`insert into "${table}" (${keys.map((k) => `"${k}"`).join(',')}) values (${keys.map(() => '?').join(',')})`).run(
-        ...keys.map((k) => cleanValue(k, row[k])),
-      );
-    } catch (e) {
-      throw Object.assign(new Error('Yozib bo‘lmadi: ' + e.message), { status: 400 });
-    }
-    const idCol = cols.includes('id') ? 'id' : keys[0];
-    const idVal = row[idCol] ?? Number(insertRes.lastInsertRowid);
-    return db.prepare(`select * from "${table}" where "${idCol}" = ?`).get(idVal);
-  };
-
-  const updateRow = (table, id, raw, user) => {
-    const cols = columnsOf(table);
-    if (table === 'private_info') {
-      if (!user) throw Object.assign(new Error('Avval kiring.'), { status: 401 });
-      const own = db.prepare('select * from private_info where uid = ?').get(user.id);
-      if (!own || own.uid !== id) throw Object.assign(new Error('Ruxsat yo‘q.'), { status: 403 });
-      const allowed = ['notificationsEnabled', 'soundEnabled', 'hapticsEnabled'];
-      const keys = allowed.filter((k) => raw[k] !== undefined);
-      if (keys.length) {
-        db.prepare(`update private_info set ${keys.map((k) => `"${k}" = ?`).join(', ')} where uid = ?`).run(
-          ...keys.map((k) => cleanValue(k, raw[k])), id,
-        );
-      }
-      return privateOut(db.prepare('select * from private_info where uid = ?').get(id));
-    }
-    if (!ADMIN_UPDATE.has(table)) throw Object.assign(new Error('Bu amal taqiqlangan.'), { status: 403 });
-    if (!store.isAdmin(user.id)) throw Object.assign(new Error('Faqat administrator uchun.'), { status: 403 });
-    const old = db.prepare(`select * from "${table}" where id = ?`).get(id);
-    if (!old) throw Object.assign(new Error('Yozuv topilmadi.'), { status: 404 });
-    if (table === 'orders') {
-      if ((old.status === 'cancelled' || old.status === 'completed') && raw.status && raw.status !== old.status) {
-        throw Object.assign(new Error('Yakunlangan buyurtma o‘zgartirilmaydi.'), { status: 400 });
-      }
-      if (raw.status === 'cancelled' && old.status !== 'cancelled') {
-        db.prepare('update profiles set coins = coins + ? where uid = ?').run(old.price, old.buyerUid);
-        if (old.itemType === 'reward') db.prepare('update market_items set stock = stock + 1 where id = ?').run(old.itemId);
-      }
-      raw = { ...raw, updatedAt: iso() };
-    }
-    if (table === 'auctions') {
-      if (old.status === 'live' && raw.status === 'cancelled' && old.highestBidderUid) {
-        db.prepare('update profiles set coins = coins + ? where uid = ?').run(old.currentBid, old.highestBidderUid);
-      }
-    }
-    const keys = Object.keys(raw).filter((k) => cols.includes(k) && k !== 'id' && k !== 'uid');
-    if (!keys.length) return old;
-    db.prepare(`update "${table}" set ${keys.map((k) => `"${k}" = ?`).join(', ')} where id = ?`).run(
-      ...keys.map((k) => cleanValue(k, raw[k])), id,
-    );
-    return db.prepare(`select * from "${table}" where id = ?`).get(id);
-  };
-
-  const upsertRow = (table, raw, user) => {
-    if (!ADMIN_UPSERT.has(table)) throw Object.assign(new Error('Bu amal taqiqlangan.'), { status: 403 });
-    if (!store.isAdmin(user.id)) throw Object.assign(new Error('Faqat administrator uchun.'), { status: 403 });
-    if (!raw.id) throw Object.assign(new Error('id kerak.'), { status: 400 });
-    const cols = columnsOf(table);
-    const keys = Object.keys(raw).filter((k) => cols.includes(k));
-    const exist = db.prepare(`select * from "${table}" where id = ?`).get(raw.id);
-    const values = { ...raw, updatedAt: iso() };
-    if (exist) {
-      const updKeys = keys.filter((k) => k !== 'id');
-      db.prepare(`update "${table}" set ${updKeys.map((k) => `"${k}" = ?`).join(', ')} where id = ?`).run(
-        ...updKeys.map((k) => cleanValue(k, values[k])), raw.id,
-      );
-    } else {
-      db.prepare(`insert into "${table}" (${keys.map((k) => `"${k}"`).join(',')}) values (${keys.map(() => '?').join(',')})`).run(
-        ...keys.map((k) => cleanValue(k, values[k])),
-      );
-    }
-    return db.prepare(`select * from "${table}" where id = ?`).get(raw.id);
-  };
-
-  const deleteRow = (table, id, user) => {
-    if (!ADMIN_DELETE.has(table)) throw Object.assign(new Error('Bu amal taqiqlangan.'), { status: 403 });
-    if (!store.isAdmin(user.id)) throw Object.assign(new Error('Faqat administrator uchun.'), { status: 403 });
-    const old = db.prepare(`select * from "${table}" where id = ?`).get(id);
-    if (!old) return { ok: true };
-    if (table === 'auctions' && old.status === 'live' && old.highestBidderUid) {
-      db.prepare('update profiles set coins = coins + ? where uid = ?').run(old.currentBid, old.highestBidderUid);
-    }
-    db.prepare(`delete from "${table}" where id = ?`).run(id);
-    return { ok: true };
-  };
-
-  const handlers = {
-    'GET /api/health': () => ({ ok: true, time: iso() }),
-
-    'POST /api/auth/guest': () => {
-      const userId = store.createUser({});
-      const token = store.createSession(userId);
-      const user = db.prepare('select * from users where id = ?').get(userId);
-      return store.sessionPayload(user, token);
-    },
-
-    'POST /api/auth/telegram': (req, body) => {
-      const verified = verifyTelegramInitData(String(body.initData || ''), envGet('TELEGRAM_BOT_TOKEN'));
-      if (verified.error) throw Object.assign(new Error(verified.error), { status: verified.status });
-      const tg = verified.user;
-      const tgId = String(tg.id);
-      let user = store.userByTelegramId(tgId);
-      if (!user) {
-        const name = [tg.first_name, tg.last_name].filter(Boolean).join(' ') || tg.username || 'Telegram user';
-        const id = store.createUser({ telegramId: tgId, name, username: tg.username || 'tg' + tgId, hasNickname: true });
-        user = db.prepare('select * from users where id = ?').get(id);
-      }
-      store.ensureAdminFromEnv(user);
-      const token = store.createSession(user.id);
-      return store.sessionPayload(user, token);
-    },
-
-    'GET /api/me': (req) => {
-      const { user } = requireAuth(req);
-      return store.sessionPayload(user, '');
-    },
-
-    'POST /api/auth/logout': (req) => {
-      const { token } = authOf(req);
-      if (token) store.revokeToken(token);
-      return { ok: true };
-    },
-
-    'POST /api/auth/recovery-code': (req) => {
-      const { user } = requireAuth(req);
-      const code = store.setRecoveryCode(user.id);
-      return { code };
-    },
-
-    'POST /api/auth/recover': (req, body) => {
-      const code = normCode(body.code);
-      if (code.length < 30 || code.length > 60) throw Object.assign(new Error('Recovery Code noto‘g‘ri.'), { status: 400 });
-      const user = store.userByRecoveryCode(code);
-      if (!user) throw Object.assign(new Error('Recovery Code noto‘g‘ri yoki bekor qilingan.'), { status: 401 });
-      store.revokeAllSessions(user.id);
-      const token = store.createSession(user.id);
-      return store.sessionPayload(user, token);
-    },
-
-    'PATCH /api/me/private': (req, body) => {
-      const { user } = requireAuth(req);
-      const updates = body.updates || {};
-      const allowed = ['notificationsEnabled', 'soundEnabled', 'hapticsEnabled'];
-      const keys = allowed.filter((k) => updates[k] !== undefined);
-      if (keys.length) {
-        db.prepare(`update private_info set ${keys.map((k) => `"${k}" = ?`).join(', ')} where uid = ?`).run(
-          ...keys.map((k) => (updates[k] ? 1 : 0)), user.id,
-        );
-      }
-      return privateOut(db.prepare('select * from private_info where uid = ?').get(user.id));
-    },
-  };
-
-  const rpcMap = {
-    ensure_profile: (uid, a) => store.ensureProfile(uid, a),
-    is_admin: (uid) => store.isAdmin(uid),
-    claimed_tasks: (uid) => store.claimedTasks(uid),
-    tap: (uid, a) => store.tap(uid, a),
-    claim_daily: (uid) => store.claimDaily(uid),
-    upgrade_boost: (uid, a) => store.upgradeBoost(uid, a),
-    claim_task: (uid, a) => store.claimTask(uid, a),
-    redeem_promo: (uid, a) => store.redeemPromo(uid, a),
-    apply_referral: (uid, a) => store.applyReferral(uid, a),
-    update_profile: (uid, a) => store.updateProfile(uid, a),
-    buy_item: (uid, a) => store.buyItem(uid, a),
-    order_service: (uid, a) => store.orderService(uid, a),
-    place_bid: (uid, a) => store.placeBid(uid, a),
-    create_quiz: (uid, a) => store.createQuiz(uid, a),
-    submit_quiz: (uid, a) => store.submitQuiz(uid, a),
-    create_clan: (uid, a) => store.createClan(uid, a),
-    join_clan: (uid, a) => store.joinClan(uid, a),
-    leave_clan: (uid) => store.leaveClan(uid),
-    send_clan_message: (uid, a) => store.sendClanMessage(uid, a),
-  };
 
   const serveStatic = (req, res, pathname) => {
     let filePath = join(distDir, pathname === '/' ? 'index.html' : pathname);
@@ -390,6 +107,341 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
     return true;
   };
 
+  // Bitta so'rov: barcha baza amallari bitta yozish tranzaksiyasida bajariladi.
+  const runApi = async (req, url, pathname, method) => {
+    const body = method === 'GET' || method === 'HEAD' ? {} : await readBody(req);
+    return db.transaction(async (conn) => {
+      const store = new Store(conn);
+
+      const columnsOf = async (table) => {
+        if (!columnCache.has(table)) {
+          const cols = (await conn.all(`PRAGMA table_info("${table}")`)).map((c) => c.name);
+          columnCache.set(table, cols);
+        }
+        return columnCache.get(table);
+      };
+
+      const authOf = async () => {
+        const h = req.headers.authorization || '';
+        const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
+        const user = await store.userByToken(token);
+        return { token, user };
+      };
+
+      const requireAuth = async () => {
+        const { token, user } = await authOf();
+        if (!user) throw apiError('Avval QAZNA hisobiga kiring.', 401);
+        return { token, user };
+      };
+
+      const dbScope = async (table, user) => {
+        if (PUBLIC_READ.has(table) && table !== 'profiles') return { sql: '', params: [] };
+        if (table === 'profiles') return { sql: '', params: [] };
+        if (!AUTH_TABLES.has(table)) throw apiError('Jadval mavjud emas.', 404);
+        if (!user) return { deny: true };
+        const uid = user.id;
+        if (await store.isAdmin(uid)) return { sql: '', params: [] };
+        if (table === 'private_info' || table === 'transactions') return { sql: 'uid_scope = ?', params: [uid], map: table === 'transactions' ? ['userId'] : ['uid'] };
+        if (table === 'orders') return { sql: 'buyerUid = ?', params: [uid] };
+        if (table === 'referrals') return { sql: '(referrerUid = ? or referredUid = ?)', params: [uid, uid] };
+        if (table === 'quiz_attempts') return { sql: '(takerUid = ? or quizId in (select id from quizzes where creatorUid = ?))', params: [uid, uid] };
+        if (table === 'clan_messages') return { sql: 'clanId in (select clanId from clan_members where uid = ?)', params: [uid] };
+        return { deny: true };
+      };
+
+      const listRows = async (table, search, user) => {
+        if (!AUTH_TABLES.has(table)) throw apiError('Jadval mavjud emas.', 404);
+        const cols = await columnsOf(table);
+        const scope = await dbScope(table, user);
+        if (scope.deny) return { rows: [], count: 0 };
+        const where = [];
+        const params = [];
+        let scopeSql = scope.sql;
+        if (scope.map) scopeSql = scopeSql.replace('uid_scope', `"${scope.map[0]}"`);
+        if (scopeSql) { where.push(`(${scopeSql})`); params.push(...scope.params); }
+        for (const [k, v] of search.entries()) {
+          if (!k.startsWith('eq.')) continue;
+          const col = k.slice(3);
+          if (!cols.includes(col)) continue;
+          where.push(`"${col}" = ?`);
+          params.push(BOOL_COLS.has(col) && (v === 'true' || v === 'false') ? (v === 'true' ? 1 : 0) : v);
+        }
+        const order = search.get('order');
+        let orderSql = '';
+        if (order) {
+          const [col, dir] = order.split('.');
+          if (cols.includes(col)) orderSql = ` order by "${col}" ${dir === 'desc' ? 'desc' : 'asc'}`;
+        }
+        const limitRaw = Number(search.get('limit') || 0);
+        const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : '';
+        const whereSql = where.length ? ` where ${where.join(' and ')}` : '';
+        if (search.get('head') === '1' || search.get('count') === '1') {
+          const count = (await conn.get(`select count(*) as c from "${table}"${whereSql}`, ...params)).c;
+          return { rows: [], count };
+        }
+        let rows = await conn.all(`select * from "${table}"${whereSql}${orderSql}${limit ? ` limit ${limit}` : ''}`, ...params);
+        if (table === 'quizzes') rows = rows.map((r) => ({ ...r, active: Boolean(r.active), questions: JSON.parse(r.questions) }));
+        if (table === 'private_info') rows = rows.map((r) => privateOut(r));
+        return { rows, count: null };
+      };
+
+      const cleanValue = (col, value) => {
+        if (value === undefined) return undefined;
+        if (value === null) return null;
+        if (BOOL_COLS.has(col)) return typeof value === 'boolean' ? (value ? 1 : 0) : value ? 1 : 0;
+        if (typeof value === 'boolean') return value ? 1 : 0;
+        if (typeof value === 'object') return JSON.stringify(value);
+        return value;
+      };
+
+      const insertRow = async (table, raw, user) => {
+        if (!ADMIN_INSERT.has(table)) throw apiError('Bu amal taqiqlangan.', 403);
+        if (!(await store.isAdmin(user.id))) throw apiError('Faqat administrator uchun.', 403);
+        const cols = await columnsOf(table);
+        const row = { ...raw };
+        const t = iso();
+        if (table === 'tasks') {
+          row.id = row.id || randomUUID();
+          row.createdAt = row.createdAt || t;
+          row.active = row.active ?? 1;
+          row.sortOrder = row.sortOrder ?? 0;
+        } else if (table === 'auctions') {
+          row.id = row.id || randomUUID();
+          row.createdAt = row.createdAt || t;
+          row.bidCount = row.bidCount ?? 0;
+          row.status = row.status || 'live';
+          if (!row.minStep) row.minStep = Math.max(100, Math.round(row.startPrice * 0.05));
+          if (!row.currentBid) row.currentBid = row.startPrice;
+        } else if (table === 'promo_codes') {
+          row.usedCount = row.usedCount ?? 0;
+          row.active = row.active ?? 1;
+          row.createdAt = row.createdAt || t;
+        } else if (table === 'admin_logs') {
+          row.adminUid = user.id;
+          row.createdAt = row.createdAt || t;
+          row.adminEmail = row.adminEmail || '';
+        } else {
+          row.createdAt = row.createdAt || t;
+        }
+        const keys = Object.keys(row).filter((k) => cols.includes(k));
+        if (!keys.length) throw apiError('Bo‘sh yozuv.', 400);
+        let insertRes;
+        try {
+          insertRes = await conn.run(
+            `insert into "${table}" (${keys.map((k) => `"${k}"`).join(',')}) values (${keys.map(() => '?').join(',')})`,
+            ...keys.map((k) => cleanValue(k, row[k])),
+          );
+        } catch (e) {
+          throw apiError('Yozib bo‘lmadi: ' + e.message, 400);
+        }
+        const idCol = cols.includes('id') ? 'id' : keys[0];
+        const idVal = row[idCol] ?? Number(insertRes.lastInsertRowid);
+        return conn.get(`select * from "${table}" where "${idCol}" = ?`, idVal);
+      };
+
+      const updateRow = async (table, id, rawIn, user) => {
+        let raw = rawIn;
+        const cols = await columnsOf(table);
+        if (table === 'private_info') {
+          if (!user) throw apiError('Avval kiring.', 401);
+          const own = await conn.get('select * from private_info where uid = ?', user.id);
+          if (!own || own.uid !== id) throw apiError('Ruxsat yo‘q.', 403);
+          const allowed = ['notificationsEnabled', 'soundEnabled', 'hapticsEnabled'];
+          const keys = allowed.filter((k) => raw[k] !== undefined);
+          if (keys.length) {
+            await conn.run(`update private_info set ${keys.map((k) => `"${k}" = ?`).join(', ')} where uid = ?`,
+              ...keys.map((k) => cleanValue(k, raw[k])), id);
+          }
+          return privateOut(await conn.get('select * from private_info where uid = ?', id));
+        }
+        if (!ADMIN_UPDATE.has(table)) throw apiError('Bu amal taqiqlangan.', 403);
+        if (!(await store.isAdmin(user.id))) throw apiError('Faqat administrator uchun.', 403);
+        const old = await conn.get(`select * from "${table}" where id = ?`, id);
+        if (!old) throw apiError('Yozuv topilmadi.', 404);
+        if (table === 'orders') {
+          if ((old.status === 'cancelled' || old.status === 'completed') && raw.status && raw.status !== old.status) {
+            throw apiError('Yakunlangan buyurtma o‘zgartirilmaydi.', 400);
+          }
+          if (raw.status === 'cancelled' && old.status !== 'cancelled') {
+            await conn.run('update profiles set coins = coins + ? where uid = ?', old.price, old.buyerUid);
+            if (old.itemType === 'reward') await conn.run('update market_items set stock = stock + 1 where id = ?', old.itemId);
+          }
+          raw = { ...raw, updatedAt: iso() };
+        }
+        if (table === 'auctions') {
+          if (old.status === 'live' && raw.status === 'cancelled' && old.highestBidderUid) {
+            await conn.run('update profiles set coins = coins + ? where uid = ?', old.currentBid, old.highestBidderUid);
+          }
+        }
+        const keys = Object.keys(raw).filter((k) => cols.includes(k) && k !== 'id' && k !== 'uid');
+        if (!keys.length) return old;
+        await conn.run(`update "${table}" set ${keys.map((k) => `"${k}" = ?`).join(', ')} where id = ?`,
+          ...keys.map((k) => cleanValue(k, raw[k])), id);
+        return conn.get(`select * from "${table}" where id = ?`, id);
+      };
+
+      const upsertRow = async (table, raw, user) => {
+        if (!ADMIN_UPSERT.has(table)) throw apiError('Bu amal taqiqlangan.', 403);
+        if (!(await store.isAdmin(user.id))) throw apiError('Faqat administrator uchun.', 403);
+        if (!raw.id) throw apiError('id kerak.', 400);
+        const cols = await columnsOf(table);
+        const keys = Object.keys(raw).filter((k) => cols.includes(k));
+        const exist = await conn.get(`select * from "${table}" where id = ?`, raw.id);
+        const values = { ...raw, updatedAt: iso() };
+        if (exist) {
+          const updKeys = keys.filter((k) => k !== 'id');
+          await conn.run(`update "${table}" set ${updKeys.map((k) => `"${k}" = ?`).join(', ')} where id = ?`,
+            ...updKeys.map((k) => cleanValue(k, values[k])), raw.id);
+        } else {
+          await conn.run(`insert into "${table}" (${keys.map((k) => `"${k}"`).join(',')}) values (${keys.map(() => '?').join(',')})`,
+            ...keys.map((k) => cleanValue(k, values[k])));
+        }
+        return conn.get(`select * from "${table}" where id = ?`, raw.id);
+      };
+
+      const deleteRow = async (table, id, user) => {
+        if (!ADMIN_DELETE.has(table)) throw apiError('Bu amal taqiqlangan.', 403);
+        if (!(await store.isAdmin(user.id))) throw apiError('Faqat administrator uchun.', 403);
+        const old = await conn.get(`select * from "${table}" where id = ?`, id);
+        if (!old) return { ok: true };
+        if (table === 'auctions' && old.status === 'live' && old.highestBidderUid) {
+          await conn.run('update profiles set coins = coins + ? where uid = ?', old.currentBid, old.highestBidderUid);
+        }
+        await conn.run(`delete from "${table}" where id = ?`, id);
+        return { ok: true };
+      };
+
+      const authHandlers = {
+        'GET /api/health': async () => ({ ok: true, time: iso() }),
+
+        'POST /api/auth/guest': async () => {
+          const userId = await store.createUser({});
+          const token = await store.createSession(userId);
+          const user = await conn.get('select * from users where id = ?', userId);
+          return store.sessionPayload(user, token);
+        },
+
+        'POST /api/auth/telegram': async () => {
+          const verified = verifyTelegramInitData(String(body.initData || ''), envGet('TELEGRAM_BOT_TOKEN'));
+          if (verified.error) throw apiError(verified.error, verified.status);
+          const tg = verified.user;
+          const tgId = String(tg.id);
+          let user = await store.userByTelegramId(tgId);
+          if (!user) {
+            const name = [tg.first_name, tg.last_name].filter(Boolean).join(' ') || tg.username || 'Telegram user';
+            const id = await store.createUser({ telegramId: tgId, name, username: tg.username || 'tg' + tgId, hasNickname: true });
+            user = await conn.get('select * from users where id = ?', id);
+          }
+          await store.ensureAdminFromEnv(user);
+          const token = await store.createSession(user.id);
+          return store.sessionPayload(user, token);
+        },
+
+        'GET /api/me': async () => {
+          const { user } = await requireAuth();
+          return store.sessionPayload(user, '');
+        },
+
+        'POST /api/auth/logout': async () => {
+          const { token } = await authOf();
+          if (token) await store.revokeToken(token);
+          return { ok: true };
+        },
+
+        'POST /api/auth/recovery-code': async () => {
+          const { user } = await requireAuth();
+          const code = await store.setRecoveryCode(user.id);
+          return { code };
+        },
+
+        'POST /api/auth/recover': async () => {
+          const code = normCode(body.code);
+          if (code.length < 30 || code.length > 60) throw apiError('Recovery Code noto‘g‘ri.', 400);
+          const user = await store.userByRecoveryCode(code);
+          if (!user) throw apiError('Recovery Code noto‘g‘ri yoki bekor qilingan.', 401);
+          await store.revokeAllSessions(user.id);
+          const token = await store.createSession(user.id);
+          return store.sessionPayload(user, token);
+        },
+
+        'PATCH /api/me/private': async () => {
+          const { user } = await requireAuth();
+          const updates = body.updates || {};
+          const allowed = ['notificationsEnabled', 'soundEnabled', 'hapticsEnabled'];
+          const keys = allowed.filter((k) => updates[k] !== undefined);
+          if (keys.length) {
+            await conn.run(`update private_info set ${keys.map((k) => `"${k}" = ?`).join(', ')} where uid = ?`,
+              ...keys.map((k) => (updates[k] ? 1 : 0)), user.id);
+          }
+          return privateOut(await conn.get('select * from private_info where uid = ?', user.id));
+        },
+      };
+
+      const rpcMap = {
+        ensure_profile: (uid, a) => store.ensureProfile(uid, a),
+        is_admin: (uid) => store.isAdmin(uid),
+        claimed_tasks: (uid) => store.claimedTasks(uid),
+        tap: (uid, a) => store.tap(uid, a),
+        claim_daily: (uid) => store.claimDaily(uid),
+        upgrade_boost: (uid, a) => store.upgradeBoost(uid, a),
+        claim_task: (uid, a) => store.claimTask(uid, a),
+        redeem_promo: (uid, a) => store.redeemPromo(uid, a),
+        apply_referral: (uid, a) => store.applyReferral(uid, a),
+        update_profile: (uid, a) => store.updateProfile(uid, a),
+        buy_item: (uid, a) => store.buyItem(uid, a),
+        order_service: (uid, a) => store.orderService(uid, a),
+        place_bid: (uid, a) => store.placeBid(uid, a),
+        create_quiz: (uid, a) => store.createQuiz(uid, a),
+        submit_quiz: (uid, a) => store.submitQuiz(uid, a),
+        create_clan: (uid, a) => store.createClan(uid, a),
+        join_clan: (uid, a) => store.joinClan(uid, a),
+        leave_clan: (uid) => store.leaveClan(uid),
+        send_clan_message: (uid, a) => store.sendClanMessage(uid, a),
+      };
+
+      const key = `${method} ${pathname}`;
+      if (authHandlers[key]) {
+        return { status: 200, body: await authHandlers[key]() };
+      }
+
+      if (pathname.startsWith('/api/rpc/') && method === 'POST') {
+        const fn = pathname.slice('/api/rpc/'.length);
+        const impl = rpcMap[fn];
+        if (!impl) throw apiError('Noma’lum funksiya: ' + fn, 404);
+        const { user } = await requireAuth();
+        const out = await impl(user.id, body || {});
+        if (fn === 'ensure_profile' && !(await store.isAdmin(user.id))) {
+          await store.ensureAdminFromEnv(await conn.get('select * from users where id = ?', user.id));
+        }
+        return { status: 200, body: out ?? null };
+      }
+
+      const dbMatch = pathname.match(/^\/api\/db\/([A-Za-z_][A-Za-z0-9_]*)$/);
+      if (dbMatch) {
+        const table = dbMatch[1];
+        const { user } = await authOf();
+        if (method === 'GET') {
+          return { status: 200, body: await listRows(table, url.searchParams, user) };
+        }
+        if (!user) throw apiError('Avval kiring.', 401);
+        const id = url.searchParams.get('eq.id');
+        if (method === 'POST') return { status: 200, body: await insertRow(table, body, user) };
+        if (method === 'PUT') return { status: 200, body: await upsertRow(table, body, user) };
+        if (method === 'PATCH') {
+          if (!id) throw apiError('id kerak.', 400);
+          return { status: 200, body: await updateRow(table, id, body, user) };
+        }
+        if (method === 'DELETE') {
+          if (!id) throw apiError('id kerak.', 400);
+          return { status: 200, body: await deleteRow(table, id, user) };
+        }
+        return { status: 405, body: { error: 'Method not allowed' } };
+      }
+
+      return { status: 404, body: { error: 'API topilmadi.' } };
+    });
+  };
+
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname;
@@ -400,64 +452,8 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
         if (serveStatic(req, res, pathname)) return;
         return send(res, 404, { error: 'Sahifa topilmadi.' });
       }
-
-      const key = `${method} ${pathname}`;
-      if (handlers[key]) {
-        const body = method === 'GET' ? {} : await readBody(req);
-        const out = tx(db, () => handlers[key](req, body));
-        return send(res, 200, out);
-      }
-
-      if (pathname.startsWith('/api/rpc/') && method === 'POST') {
-        const fn = pathname.slice('/api/rpc/'.length);
-        const impl = rpcMap[fn];
-        if (!impl) throw Object.assign(new Error('Noma’lum funksiya: ' + fn), { status: 404 });
-        const { user } = requireAuth(req);
-        const body = await readBody(req);
-        const out = tx(db, () => impl(user.id, body || {}));
-        if (fn === 'ensure_profile' && !store.isAdmin(user.id)) store.ensureAdminFromEnv(db.prepare('select * from users where id = ?').get(user.id));
-        return send(res, 200, out ?? null);
-      }
-
-      const dbMatch = pathname.match(/^\/api\/db\/([A-Za-z_][A-Za-z0-9_]*)$/);
-      if (dbMatch) {
-        const table = dbMatch[1];
-        const { user } = authOf(req);
-        if (method === 'GET') {
-          const out = listRows(table, url.searchParams, user);
-          return send(res, 200, out);
-        }
-        if (method === 'POST') {
-          if (!user) throw Object.assign(new Error('Avval kiring.'), { status: 401 });
-          const body = await readBody(req);
-          const out = tx(db, () => insertRow(table, body, user));
-          return send(res, 200, out);
-        }
-        if (method === 'PUT') {
-          if (!user) throw Object.assign(new Error('Avval kiring.'), { status: 401 });
-          const body = await readBody(req);
-          const out = tx(db, () => upsertRow(table, body, user));
-          return send(res, 200, out);
-        }
-        if (method === 'PATCH') {
-          if (!user) throw Object.assign(new Error('Avval kiring.'), { status: 401 });
-          const id = url.searchParams.get('eq.id');
-          if (!id) throw Object.assign(new Error('id kerak.'), { status: 400 });
-          const body = await readBody(req);
-          const out = tx(db, () => updateRow(table, id, body, user));
-          return send(res, 200, out);
-        }
-        if (method === 'DELETE') {
-          if (!user) throw Object.assign(new Error('Avval kiring.'), { status: 401 });
-          const id = url.searchParams.get('eq.id');
-          if (!id) throw Object.assign(new Error('id kerak.'), { status: 400 });
-          const out = tx(db, () => deleteRow(table, id, user));
-          return send(res, 200, out);
-        }
-        return send(res, 405, { error: 'Method not allowed' });
-      }
-
-      return send(res, 404, { error: 'API topilmadi.' });
+      const out = await runApi(req, url, pathname, method);
+      return send(res, out.status, out.body);
     } catch (e) {
       const status = Number(e?.status) || 400;
       if (status >= 500) console.error('[api]', method, pathname, e);
@@ -466,7 +462,7 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
   };
 }
 
-export function startServer({ port, dbPath, distDir } = {}) {
+export async function startServer({ port, dbPath, distDir } = {}) {
   // loyiha ildizidagi .env faylini yuklaymiz (agar mavjud bo'lsa); muhitdagi qiymatlar ustun turadi
   try {
     process.loadEnvFile(join(ROOT, '.env'));
@@ -474,8 +470,7 @@ export function startServer({ port, dbPath, distDir } = {}) {
     // .env yo'q — muhim emas
   }
   port = port ?? (Number(process.env.PORT) || 8787);
-  dbPath = dbPath ?? (process.env.DATABASE_PATH || join(ROOT, 'data', 'qazna.db'));
-  const db = openDb(dbPath);
+  const db = dbPath ? await openDbFromEnv(dbPath) : await openDbFromEnv(process.env.DATABASE_PATH || join(ROOT, 'data', 'qazna.db'));
   const handler = createHandler({ db, distDir });
   const server = http.createServer(handler);
   return new Promise((resolveStart) => {
@@ -488,7 +483,8 @@ export function startServer({ port, dbPath, distDir } = {}) {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const { url } = await startServer();
+  const { url, db } = await startServer();
   console.log(`QAZNA server: ${url}`);
+  console.log(`Baza: ${db.url.startsWith('file:') ? 'lokal fayl' : 'Turso bulut'}`);
   console.log(`Telegram bot: ${envGet('TELEGRAM_BOT_TOKEN') ? 'ulangan' : 'sozlanmagan (TELEGRAM_BOT_TOKEN yo‘q)'}`);
 }

@@ -1,6 +1,7 @@
 // QAZNA — to'liq e2e sinov: server + API + asosiy o'yin oqimlari.
 // Ishga tushirish: npm test
 import { createHmac } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { startServer } from './index.mjs';
 
 const BOT_TOKEN = '123456789:TEST_BOT_TOKEN_FOR_E2E';
@@ -38,7 +39,9 @@ function makeInitData(user, authDate = Math.floor(Date.now() / 1000)) {
   return params.toString();
 }
 
-const { server, db, url } = await startServer({ port: 0, dbPath: ':memory:' });
+const TEST_DB = '/tmp/qazna-test-e2e.db';
+for (const f of [TEST_DB, TEST_DB + '-wal', TEST_DB + '-shm']) rmSync(f, { force: true });
+const { server, db, url } = await startServer({ port: 0, dbPath: TEST_DB });
 
 async function call(method, path, { token, body } = {}) {
   const res = await fetch(url + path, {
@@ -140,7 +143,7 @@ try {
   ok(buyFrame.data.inventory.includes('frame_gold_halo'), 'inventarga qo‘shildi');
   eq((await rpc(A.token, 'buy_item', { p_id: 'frame_gold_halo' })).status, 400, 'bir buyum qayta olinmadi');
   eq((await rpc(A.token, 'buy_item', { p_id: 'reward_giftbox', p_contact: '' })).status, 400, 'kontaktsiz sovg‘a rad etildi');
-  db.prepare('update profiles set coins = 200000 where uid = ?').run(A.profile.uid);
+  await db.run('update profiles set coins = 200000 where uid = ?', A.profile.uid);
   const buyReward = await rpc(A.token, 'buy_item', { p_id: 'reward_giftbox', p_contact: '@sardor' });
   eq(buyReward.status, 200, 'real sovg‘a buyurtma qilindi');
   eq(buyReward.data.coins, 200000 - 85000, 'sovg‘a narxi yechildi');
@@ -155,8 +158,8 @@ try {
   eq(svc.data.coins, 115000 - 8500, 'xizmat narxi yechildi');
 
   console.log('9) Auksion va qaytarim');
-  db.prepare('update profiles set coins = 50000 where uid = ?').run(A.profile.uid);
-  db.prepare('update profiles set coins = 50000 where uid = ?').run(B.profile.uid);
+  await db.run('update profiles set coins = 50000 where uid = ?', A.profile.uid);
+  await db.run('update profiles set coins = 50000 where uid = ?', B.profile.uid);
   const bidA = await rpc(A.token, 'place_bid', { p_auction: 'lot_giftbox_vault', p_amount: 6000 });
   eq(bidA.status, 200, 'A taklif berdi');
   eq(bidA.data.coins, 44500, 'A dan 6000 yechildi (+500 auksion yutug‘i)');
@@ -208,7 +211,7 @@ try {
   ok(refB.data.coins > coinsBeforeRef, 'B ga bonus tushdi');
   eq(refB.data.referredBy, A.profile.uid, 'referredBy saqlandi');
   eq((await rpc(B.token, 'apply_referral', { p_code: code })).status, 400, 'ikkinchi referral rad etildi');
-  db.prepare('update profiles set totalTaps = 99, "tapTokens" = 30, energy = 1000 where uid = ?').run(B.profile.uid);
+  await db.run('update profiles set totalTaps = 99, "tapTokens" = 30, energy = 1000 where uid = ?', B.profile.uid);
   const bTap = await rpc(B.token, 'tap', { p_taps: 5, p_key: '33333333-3333-3333-3333-333333333333' });
   eq(bTap.status, 200, 'B tap 200');
   eq(bTap.data.totalTaps, 104, 'do‘st 100 tap chegarasini o‘tdi');
@@ -256,7 +259,7 @@ try {
   const rc = await call('POST', '/api/auth/recovery-code', { token: A.token, body: {} });
   eq(rc.status, 200, 'recovery code yaratildi');
   ok(/^QZ-[A-Z2-9]{5}(-[A-Z2-9]{1,5}){7}$/.test(rc.data.code), 'kod formati QZ-XXXXX-...');
-  const dbUser = db.prepare('select recoveryHash from users where id = ?').get(A.profile.uid);
+  const dbUser = await db.get('select recoveryHash from users where id = ?', A.profile.uid);
   ok(dbUser.recoveryHash && !dbUser.recoveryHash.includes(rc.data.code) && dbUser.recoveryHash.length === 64, 'bazada faqat SHA-256 xesh');
   eq((await call('POST', '/api/auth/recover', { body: { code: 'QZ-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF-GGGGG-HHHHH' } })).status, 401, 'yolgon kod rad etildi');
   const beforeCoins = (await call('GET', '/api/me', { token: A.token })).data.profile.coins;
@@ -348,6 +351,8 @@ try {
   console.error(e);
 } finally {
   server.close();
+  db.close();
+  for (const f of [TEST_DB, TEST_DB + '-wal', TEST_DB + '-shm']) rmSync(f, { force: true });
 }
 
 console.log(`\nNatija: ${passed} ta tekshiruv o‘tdi, ${failures.length} ta xato.`);

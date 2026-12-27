@@ -1,5 +1,5 @@
-// QAZNA — SQLite baza sxemasi va boshlang'ich katalog
-import { DatabaseSync } from 'node:sqlite';
+// QAZNA — SQLite baza (libSQL/Turso). Lokalda fayl, Vercel'da Turso buluti.
+import { createClient } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -310,13 +310,43 @@ const SUMMER_QUESTIONS = JSON.stringify([
   { text: 'Mening eng kuchli xarakterim qaysi?', options: ['Sadoqat', 'Hazilkashlik', 'Qat’iyatlilik', 'Ochiqko‘ngillik'], correctIndex: 2 },
 ]);
 
-function seed(db) {
+/** Bitta ulanish (oddiy so'rov yoki tranzaksiya) uchun qulay o'ram. */
+export class Conn {
+  constructor(execute) {
+    this.execute = execute;
+  }
+
+  async get(sql, ...args) {
+    const res = await this.execute(sql, args);
+    return res.rows[0] || null;
+  }
+
+  async all(sql, ...args) {
+    const res = await this.execute(sql, args);
+    return res.rows.map((r) => ({ ...r }));
+  }
+
+  async run(sql, ...args) {
+    const res = await this.execute(sql, args);
+    return { changes: Number(res.rowsAffected || 0), lastInsertRowid: Number(res.lastInsertRowid || 0) };
+  }
+}
+
+function normalizeArgs(args) {
+  return args.map((v) => {
+    if (v === undefined) return null;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    return v;
+  });
+}
+
+async function seed(conn) {
   const nowIso = new Date().toISOString();
   const ms = Date.now();
-  const ins = (sql, params) => db.prepare(sql).run(...params);
+  const ins = (sql, params) => conn.run(sql, ...params);
 
-  if (!db.prepare('select 1 from settings where id = ?').get('platform')) {
-    ins('insert into settings(id, announcement, updatedAt) values (?,?,?)', [
+  if (!(await conn.get('select 1 as x from settings where id = ?', 'platform'))) {
+    await ins('insert into settings(id, announcement, updatedAt) values (?,?,?)', [
       'platform',
       'QAZNA mavsumiy Friend Quiz ochildi — Qishki Archa va Yozgi Orol bilan do‘stlaringizni sinang.',
       nowIso,
@@ -333,9 +363,10 @@ function seed(db) {
     ['referral_first', '1 do‘stni taklif qiling', 'Referral havolangiz orqali ilk do‘stni chaqiring.', 'referral', 1500, 1, 'referrals', 7],
     ['clan_join', 'Klanga qo‘shilish', 'Jamoa tuzing yoki faol klanga a’zo bo‘ling.', 'achievement', 800, 1, 'clan', 8],
   ];
-  tasks.forEach((t, idx) => {
-    ins('insert or ignore into tasks(id,title,description,category,reward,target,metric,active,sortOrder,createdAt) values (?,?,?,?,?,?,?,?,?,?)', [...t, idx + 1, nowIso]);
-  });
+  for (let idx = 0; idx < tasks.length; idx += 1) {
+    const t = tasks[idx];
+    await ins('insert or ignore into tasks(id,title,description,category,reward,target,metric,active,sortOrder,createdAt) values (?,?,?,?,?,?,?,?,?,?)', [...t, idx + 1, nowIso]);
+  }
 
   const auctions = [
     ['lot_watch_titanium', 'Obsidian Titanium Soat', 'Mat qora titan korpusli va oltin bezelga ega minimalist xronograf soat.', 'men', '/img/watch.jpg', 12000, 500, 36],
@@ -345,7 +376,7 @@ function seed(db) {
     ['lot_giftbox_vault', 'QAZNA Collector Box', 'Oltin muhrli maxsus quti: eksklyuziv aksessuarlar va raqamli bonus to‘plami.', 'accessories', '/img/giftbox.jpg', 6000, 300, 18],
   ];
   for (const a of auctions) {
-    ins(
+    await ins(
       'insert or ignore into auctions(id,title,description,category,imageUrl,startPrice,currentBid,minStep,bidCount,endsAt,status,createdAt) values (?,?,?,?,?,?,?,?,0,?,?,?)',
       [a[0], a[1], a[2], a[3], a[4], a[5], a[5], a[6], ms + a[7] * 3600000, 'live', nowIso],
     );
@@ -358,7 +389,7 @@ function seed(db) {
     ['srv_video_edit', 'Reels / TikTok Video Montaj', 'Dinamik subtitr, rang tuzatish va ovoz dizayni bilan 60 soniyalik video.', 'video', 9000, 'Temur Cut', '@temur_edit', 4.9, 14, 2],
   ];
   for (const s of services) {
-    ins(
+    await ins(
       'insert or ignore into services(id,title,description,category,price,sellerName,sellerHandle,rating,ratingCount,deliveryDays,active,createdAt) values (?,?,?,?,?,?,?,?,?,?,1,?)',
       [...s, nowIso],
     );
@@ -373,45 +404,95 @@ function seed(db) {
     ['reward_perfume', 'reward', 'Real Sovg‘a', 'Noir Gold Parfyum', 'Hamkor brendning original 100ml parfyum flakoni.', 120000, 3, '/img/perfume.jpg', '#E7B94D'],
   ];
   for (const i of items) {
-    ins(
+    await ins(
       'insert or ignore into market_items(id,kind,category,title,description,price,stock,imageUrl,accent,active,createdAt) values (?,?,?,?,?,?,?,?,?,1,?)',
       [...i, nowIso],
     );
   }
 
-  ins(
+  await ins(
     'insert or ignore into quizzes(id,creatorName,title,season,questionCount,questions,active,createdAt) values (?,?,?,?,?,?,1,?)',
     ['featured_winter_quiz', 'QAZNA Team', 'Meni qishki archada sina!', 'winter', 10, WINTER_QUESTIONS, nowIso],
   );
-  ins(
+  await ins(
     'insert or ignore into quizzes(id,creatorName,title,season,questionCount,questions,active,createdAt) values (?,?,?,?,?,?,1,?)',
     ['featured_summer_quiz', 'QAZNA Team', 'Yozgi orol do‘stlik testi', 'summer', 10, SUMMER_QUESTIONS, nowIso],
   );
 
-  ins(
+  await ins(
     'insert or ignore into promo_codes(code,reward,maxUses,usedCount,expiresAt,active,description,createdAt) values (?,?,?,0,?,1,?,?)',
     ['QAZNA2026', 2500, 500, ms + 180 * 86400000, 'Boshlang‘ich bonus', nowIso],
   );
 }
 
-export function openDb(file) {
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec(SCHEMA);
-  seed(db);
-  return db;
+export function toDbUrl(target) {
+  if (!target) return 'file:data/qazna.db';
+  if (target === ':memory:') return ':memory:';
+  if (/^(file:|libsql:|https?:|wss?:)/i.test(target)) return target;
+  return 'file:' + target;
 }
 
-export function tx(db, fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch { /* ignore */ }
-    throw e;
+/**
+ * Bazani ochadi: sxema yaratadi, boshlang'ich katalogni yozadi.
+ * target: fayl yo'li (data/qazna.db), file:..., yoki Turso URL (libsql://..., https://...).
+ */
+export async function openDb(target, { authToken } = {}) {
+  const url = toDbUrl(target);
+  if (url.startsWith('file:')) {
+    const file = url.slice('file:'.length);
+    if (file && file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   }
+  const client = createClient(authToken ? { url, authToken } : { url });
+  const exec = (sql, args) => client.execute({ sql, args: normalizeArgs(args || []) });
+  const conn = new Conn(exec);
+
+  if (url.startsWith('file:')) {
+    try { await conn.run('PRAGMA journal_mode = WAL'); } catch { /* muhim emas */ }
+  }
+  for (const stmt of SCHEMA.split(';')) {
+    const sql = stmt.trim();
+    if (sql) await conn.run(sql);
+  }
+  await seed(conn);
+
+  return {
+    url,
+    client,
+    conn,
+    get: (...a) => conn.get(...a),
+    all: (...a) => conn.all(...a),
+    run: (...a) => conn.run(...a),
+    /** Yozish tranzaksiyasi: fn(conn) ichida barcha so'rovlar atomar bajariladi. */
+    async transaction(fn) {
+      const tx = await client.transaction('write');
+      const tconn = new Conn((sql, args) => tx.execute({ sql, args: normalizeArgs(args || []) }));
+      try {
+        const out = await fn(tconn);
+        await tx.commit();
+        return out;
+      } catch (e) {
+        try { await tx.rollback(); } catch { /* ignore */ }
+        throw e;
+      }
+    },
+    close: () => client.close(),
+  };
+}
+
+function envVal(name) {
+  if (process.env[name]) return process.env[name];
+  const want = name.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v && k.replace(/[^a-z0-9]/gi, '').toLowerCase() === want) return v;
+  }
+  return '';
+}
+
+/** Vercel uchun: TURSO_DATABASE_URL bo'lsa Turso, bo'lmasa lokal fayl. */
+export async function openDbFromEnv(fallbackPath) {
+  const tursoUrl = envVal('TURSO_DATABASE_URL') || envVal('LIBSQL_DATABASE_URL');
+  const token = envVal('TURSO_AUTH_TOKEN') || envVal('LIBSQL_AUTH_TOKEN');
+  if (tursoUrl) return openDb(tursoUrl, { authToken: token });
+  const local = fallbackPath || envVal('DATABASE_PATH') || (process.env.VERCEL ? '/tmp/qazna.db' : 'data/qazna.db');
+  return openDb(local);
 }

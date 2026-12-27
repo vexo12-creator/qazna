@@ -1,4 +1,4 @@
-// QAZNA — server biznes mantiqi (SQLite). Avvalgi Postgres funksiyalarining ko'chirmasi.
+// QAZNA — server biznes mantiqi (libSQL/Turso). Barcha baza so'rovlari async.
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -102,85 +102,84 @@ export class Store {
   }
 
   // ---------- auth ----------
-  createUser({ telegramId = null, name = null, username = null, hasNickname = false } = {}) {
+  async createUser({ telegramId = null, name = null, username = null, hasNickname = false } = {}) {
     const id = randomUUID();
     const t = now();
-    this.db.prepare('insert into users(id, telegramId, hasNickname, createdAt) values (?,?,?,?)').run(
-      id, telegramId, hasNickname ? 1 : 0, t,
-    );
+    await this.db.run('insert into users(id, telegramId, hasNickname, createdAt) values (?,?,?,?)',
+      id, telegramId, hasNickname ? 1 : 0, t);
     const pname = (name || '').trim().slice(0, 48) || 'Mehmon';
     const uname = sanitizeUsername(username) || 'player';
-    this.db.prepare(
+    await this.db.run(
       `insert into profiles(uid, displayName, username, avatarInitial, referralCode, dayKey, weekKey, energyAt, tokensAt, createdAt)
        values (?,?,?,?,?,?,?,?,?,?)`,
-    ).run(id, pname, uname, (pname[0] || 'Q').toUpperCase(), 'QZ' + randomBytes(4).toString('hex').toUpperCase(), today(), weekKey(), iso(), iso(), iso());
-    this.db.prepare('insert into private_info(uid, telegramId) values (?,?)').run(id, telegramId || '');
+      id, pname, uname, (pname[0] || 'Q').toUpperCase(), 'QZ' + randomBytes(4).toString('hex').toUpperCase(), today(), weekKey(), iso(), iso(), iso());
+    await this.db.run('insert into private_info(uid, telegramId) values (?,?)', id, telegramId || '');
     return id;
   }
 
-  createSession(userId) {
+  async createSession(userId) {
     const token = randomBytes(32).toString('hex');
-    this.db.prepare('insert into sessions(tokenHash, userId, createdAt) values (?,?,?)').run(hash(token), userId, now());
+    await this.db.run('insert into sessions(tokenHash, userId, createdAt) values (?,?,?)', hash(token), userId, now());
     return token;
   }
 
-  userByToken(token) {
+  async userByToken(token) {
     if (!token) return null;
-    const s = this.db.prepare('select * from sessions where tokenHash = ?').get(hash(token));
+    const s = await this.db.get('select * from sessions where tokenHash = ?', hash(token));
     if (!s) return null;
-    return this.db.prepare('select * from users where id = ?').get(s.userId) || null;
+    return (await this.db.get('select * from users where id = ?', s.userId)) || null;
   }
 
-  revokeToken(token) {
-    if (token) this.db.prepare('delete from sessions where tokenHash = ?').run(hash(token));
+  async revokeToken(token) {
+    if (token) await this.db.run('delete from sessions where tokenHash = ?', hash(token));
   }
 
-  revokeAllSessions(userId) {
-    this.db.prepare('delete from sessions where userId = ?').run(userId);
+  async revokeAllSessions(userId) {
+    await this.db.run('delete from sessions where userId = ?', userId);
   }
 
-  userByTelegramId(telegramId) {
-    return this.db.prepare('select * from users where telegramId = ?').get(String(telegramId)) || null;
+  async userByTelegramId(telegramId) {
+    return (await this.db.get('select * from users where telegramId = ?', String(telegramId))) || null;
   }
 
-  ensureAdminFromEnv(user) {
+  async ensureAdminFromEnv(user) {
     const ids = (envGet('TELEGRAM_ADMIN_IDS') || envGet('TELEGRAM_ADMIN_ID')).split(',').map((s) => s.trim()).filter(Boolean);
     if (user.telegramId && ids.includes(String(user.telegramId))) {
-      this.db.prepare('insert or ignore into admins(uid) values (?)').run(user.id);
+      await this.db.run('insert or ignore into admins(uid) values (?)', user.id);
     }
   }
 
-  sessionPayload(user, token) {
-    const profile = this.getProfileRow(user.id);
+  async sessionPayload(user, token) {
+    const profile = await this.getProfileRow(user.id);
     return {
       token,
       profile: profileOut(profile, user),
-      privateInfo: privateOut(this.db.prepare('select * from private_info where uid = ?').get(user.id)),
-      isAdmin: this.isAdmin(user.id),
+      privateInfo: privateOut(await this.db.get('select * from private_info where uid = ?', user.id)),
+      isAdmin: await this.isAdmin(user.id),
     };
   }
 
-  setRecoveryCode(userId) {
+  async setRecoveryCode(userId) {
     const code = makeRecoveryCode();
-    this.db.prepare('update users set recoveryHash = ?, recoveryUpdatedAt = ? where id = ?').run(hash(normCode(code)), now(), userId);
+    await this.db.run('update users set recoveryHash = ?, recoveryUpdatedAt = ? where id = ?', hash(normCode(code)), now(), userId);
     return code;
   }
 
-  userByRecoveryCode(code) {
-    return this.db.prepare('select * from users where recoveryHash = ?').get(hash(normCode(code))) || null;
+  async userByRecoveryCode(code) {
+    return (await this.db.get('select * from users where recoveryHash = ?', hash(normCode(code)))) || null;
   }
 
-  isAdmin(uid) {
-    return Boolean(uid && this.db.prepare('select 1 from admins where uid = ?').get(uid));
+  async isAdmin(uid) {
+    return Boolean(uid && (await this.db.get('select 1 as x from admins where uid = ?', uid)));
   }
 
   // ---------- profile helpers ----------
-  getProfileRow(uid) {
-    return this.db.prepare('select * from profiles where uid = ?').get(uid) || null;
+  async getProfileRow(uid) {
+    return (await this.db.get('select * from profiles where uid = ?', uid)) || null;
   }
 
-  lock(uid) {
-    const p = this.getProfileRow(uid);
+  async lock(uid) {
+    const p = await this.getProfileRow(uid);
     if (!p) throw fail('Profil topilmadi. Qayta kiring.', 401);
     parseProfileRow(p);
     const t = now();
@@ -195,18 +194,17 @@ export class Store {
     return p;
   }
 
-  save(p) {
-    const user = this.db.prepare('select * from users where id = ?').get(p.uid);
+  async save(p) {
+    const user = await this.db.get('select * from users where id = ?', p.uid);
     const level = levelFor(p.xp);
     p.level = level;
-    this.db.prepare(
+    await this.db.run(
       `update profiles set displayName=?, username=?, avatarInitial=?, frameId=?, coinSkinId=?, coins=?, lifetimeCoins=?,
         weeklyCoins=?, dailyCoins=?, dayKey=?, weekKey=?, dailyTaps=?, energy=?, energyAt=?, tapTokens=?, tokensAt=?,
         maxEnergy=?, energyRate=?, tapPower=?, multiplier=?, multiplierUntil=?, autoRechargeUntil=?, level=?, xp=?, streak=?,
         lastDailyClaim=?, totalTaps=?, referredBy=?, referralPaid=?, referralCount=?, clanId=?, clanName=?, quizzesCreated=?,
         quizzesTaken=?, bestQuizPercent=?, achievementsCount=?, bidCount=?, boostLevels=?, inventory=?, achievements=?
        where uid=?`,
-    ).run(
       p.displayName, p.username, p.avatarInitial, p.frameId, p.coinSkinId, p.coins, p.lifetimeCoins,
       p.weeklyCoins, p.dailyCoins, p.dayKey, p.weekKey, p.dailyTaps, p.energy, p.energyAt, p.tapTokens, p.tokensAt,
       p.maxEnergy, p.energyRate, p.tapPower, p.multiplier, p.multiplierUntil, p.autoRechargeUntil, p.level, p.xp, p.streak,
@@ -215,55 +213,53 @@ export class Store {
       p.uid,
     );
     p.level = level;
-    return profileOut(this.getProfileRow(p.uid), user);
+    return profileOut(await this.getProfileRow(p.uid), user);
   }
 
-  earn(p, amt, type, note) {
+  async earn(p, amt, type, note) {
     p.coins += amt;
     p.lifetimeCoins += amt;
     p.dailyCoins += amt;
     p.weeklyCoins += amt;
     if (p.clanId) {
-      this.db.prepare('update clans set totalCoins = totalCoins + ?, weeklyCoins = weeklyCoins + ? where id = ?').run(amt, amt, p.clanId);
-      this.db.prepare('update clan_members set contribution = contribution + ? where uid = ?').run(amt, p.uid);
+      await this.db.run('update clans set totalCoins = totalCoins + ?, weeklyCoins = weeklyCoins + ? where id = ?', amt, amt, p.clanId);
+      await this.db.run('update clan_members set contribution = contribution + ? where uid = ?', amt, p.uid);
     }
     if (type) {
-      this.db.prepare('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)').run(
-        p.uid, type, amt, p.coins, String(note || '').slice(0, 140), iso(),
-      );
+      await this.db.run('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)',
+        p.uid, type, amt, p.coins, String(note || '').slice(0, 140), iso());
     }
   }
 
-  spend(p, amt, type, note) {
+  async spend(p, amt, type, note) {
     if (p.coins < amt) throw fail('Coin balansingiz yetarli emas.');
     p.coins -= amt;
-    this.db.prepare('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)').run(
-      p.uid, type, -amt, p.coins, String(note || '').slice(0, 140), iso(),
-    );
+    await this.db.run('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)',
+      p.uid, type, -amt, p.coins, String(note || '').slice(0, 140), iso());
   }
 
-  achieve(p) {
+  async achieve(p) {
     for (const [id, title, reward, check] of ACHIEVEMENTS) {
       if (check(p) && !p.achievements.includes(id)) {
         p.achievements.push(id);
         p.achievementsCount = p.achievements.length;
         p.xp += 100;
-        this.earn(p, reward, 'bonus', 'Yutuq: ' + title);
+        await this.earn(p, reward, 'bonus', 'Yutuq: ' + title);
       }
     }
   }
 
   // ---------- RPC: ilova chaqiradigan funksiyalar ----------
-  ensureProfile(uid, args = {}) {
-    const p = this.lock(uid);
+  async ensureProfile(uid) {
+    const p = await this.lock(uid);
     return this.save(p);
   }
 
-  tap(uid, { p_taps = 0, p_key } = {}) {
+  async tap(uid, { p_taps = 0, p_key } = {}) {
     const key = String(p_key || '').slice(0, 64);
     if (!key) throw fail('Bosish kaliti yo‘q.');
-    const p = this.lock(uid);
-    const inserted = this.db.prepare('insert or ignore into tap_batches(userId, key) values (?,?)').run(uid, key);
+    const p = await this.lock(uid);
+    const inserted = await this.db.run('insert or ignore into tap_batches(userId, key) values (?,?)', uid, key);
     if (!inserted.changes) return this.save(p);
     const n = Math.max(0, Math.min(Math.floor(Number(p_taps) || 0), Math.floor(p.tapTokens), Math.floor(p.energy)));
     if (n === 0) return this.save(p);
@@ -273,55 +269,55 @@ export class Store {
     p.totalTaps += n;
     p.dailyTaps += n;
     p.xp += n;
-    this.earn(p, n * p.tapPower * mult, '', '');
+    await this.earn(p, n * p.tapPower * mult, '', '');
     if (p.referredBy && !p.referralPaid && p.totalTaps >= 100) {
       p.referralPaid = 1;
-      const bonus = this.db.prepare("select referralBonus from settings where id='platform'").get()?.referralBonus ?? 1500;
-      const r = this.getProfileRow(p.referredBy);
+      const bonus = (await this.db.get("select referralBonus from settings where id='platform'"))?.referralBonus ?? 1500;
+      const r = await this.getProfileRow(p.referredBy);
       if (r) {
         parseProfileRow(r);
         const t = now();
         if (r.dayKey !== today(t)) { r.dayKey = today(t); r.dailyCoins = 0; r.dailyTaps = 0; }
         if (r.weekKey !== weekKey(t)) { r.weekKey = weekKey(t); r.weeklyCoins = 0; }
         r.referralCount += 1;
-        this.earn(r, bonus, 'referral', 'Do‘st faollashdi: ' + p.displayName);
-        this.achieve(r);
-        this.save(r);
+        await this.earn(r, bonus, 'referral', 'Do‘st faollashdi: ' + p.displayName);
+        await this.achieve(r);
+        await this.save(r);
       } else {
         p.referralPaid = 0;
       }
     }
-    this.achieve(p);
+    await this.achieve(p);
     return this.save(p);
   }
 
-  claimDaily(uid) {
-    const p = this.lock(uid);
+  async claimDaily(uid) {
+    const p = await this.lock(uid);
     const t = now();
     if (p.lastDailyClaim === today(t)) throw fail('Bugungi kunlik bonus allaqachon olingan.');
     p.streak = p.lastDailyClaim === yesterday(t) ? p.streak + 1 : 1;
-    const base = this.db.prepare("select dailyBonusBase from settings where id='platform'").get()?.dailyBonusBase ?? 500;
+    const base = (await this.db.get("select dailyBonusBase from settings where id='platform'"))?.dailyBonusBase ?? 500;
     const reward = base + Math.min(p.streak - 1, 6) * 200;
     p.lastDailyClaim = today(t);
     p.xp += 50;
-    this.earn(p, reward, 'daily', 'Kunlik bonus (' + p.streak + '-kun)');
-    this.achieve(p);
+    await this.earn(p, reward, 'daily', 'Kunlik bonus (' + p.streak + '-kun)');
+    await this.achieve(p);
     return this.save(p);
   }
 
-  upgradeBoost(uid, { p_key, p_level } = {}) {
+  async upgradeBoost(uid, { p_key, p_level } = {}) {
     const meta = {
       multitap: [250, 20, false], energyLimit: [300, 15, false], energyRecovery: [450, 12, false],
       autoRecharge: [600, 99, true], tempMultiplier: [900, 99, true], specialBoost: [2400, 99, true],
     }[p_key];
     if (!meta) throw fail('Noma’lum boost.');
     const [base, maxl, timed] = meta;
-    const p = this.lock(uid);
+    const p = await this.lock(uid);
     const lvl = Number(p.boostLevels[p_key] || 0);
     if (lvl !== Number(p_level)) throw fail('Daraja o‘zgargan, qayta urinib ko‘ring.');
     if (lvl >= maxl) throw fail('Bu boost maksimal darajaga yetgan.');
     const cost = timed ? Math.round(base * (1 + Math.min(lvl, 5) * 0.15)) : Math.round(base * Math.pow(1.65, lvl));
-    this.spend(p, cost, 'boost', p_key + ' boost');
+    await this.spend(p, cost, 'boost', p_key + ' boost');
     p.boostLevels[p_key] = lvl + 1;
     p.xp += 40;
     if (p_key === 'multitap') p.tapPower += 1;
@@ -333,18 +329,23 @@ export class Store {
     return this.save(p);
   }
 
-  claimedTasks(uid) {
-    const rows = this.db.prepare(
+  async claimedTasks(uid) {
+    const rows = await this.db.all(
       `select c.taskId, t.category from task_completions c join tasks t on t.id = c.taskId where c.userId = ?`,
-    ).all(uid);
-    return rows
-      .filter((r) => this.db.prepare('select 1 from task_completions where userId = ? and taskId = ? and period = ?').get(uid, r.taskId, periodOf(r.category)))
-      .map((r) => r.taskId);
+      uid,
+    );
+    const out = [];
+    for (const r of rows) {
+      if (await this.db.get('select 1 as x from task_completions where userId = ? and taskId = ? and period = ?', uid, r.taskId, periodOf(r.category))) {
+        out.push(r.taskId);
+      }
+    }
+    return out;
   }
 
-  claimTask(uid, { p_id } = {}) {
-    const p = this.lock(uid);
-    const t = this.db.prepare('select * from tasks where id = ? and active = 1').get(p_id);
+  async claimTask(uid, { p_id } = {}) {
+    const p = await this.lock(uid);
+    const t = await this.db.get('select * from tasks where id = ? and active = 1', p_id);
     if (!t) throw fail('Vazifa topilmadi.');
     const per = periodOf(t.category);
     let v = 0;
@@ -361,54 +362,53 @@ export class Store {
       default: v = 0;
     }
     if (v < t.target) throw fail('Vazifa hali bajarilmagan.');
-    const ins = this.db.prepare('insert or ignore into task_completions(userId, taskId, period) values (?,?,?)').run(uid, t.id, per);
+    const ins = await this.db.run('insert or ignore into task_completions(userId, taskId, period) values (?,?,?)', uid, t.id, per);
     if (!ins.changes) throw fail('Bu vazifa mukofoti allaqachon olingan.');
     p.xp += 60;
-    this.earn(p, t.reward, 'task', 'Vazifa: ' + t.title);
-    this.achieve(p);
+    await this.earn(p, t.reward, 'task', 'Vazifa: ' + t.title);
+    await this.achieve(p);
     return this.save(p);
   }
 
-  redeemPromo(uid, { p_code } = {}) {
-    const p = this.lock(uid);
+  async redeemPromo(uid, { p_code } = {}) {
+    const p = await this.lock(uid);
     const code = String(p_code || '').toUpperCase().trim();
-    const c = this.db.prepare('select * from promo_codes where code = ?').get(code);
+    const c = await this.db.get('select * from promo_codes where code = ?', code);
     if (!c) throw fail('Bunday promo-kod topilmadi.');
     if (!c.active || c.expiresAt < now() || c.usedCount >= c.maxUses) throw fail('Promo-kod muddati tugagan yoki limit to‘lgan.');
-    const ins = this.db.prepare('insert or ignore into promo_redemptions(userId, code) values (?,?)').run(uid, c.code);
+    const ins = await this.db.run('insert or ignore into promo_redemptions(userId, code) values (?,?)', uid, c.code);
     if (!ins.changes) throw fail('Siz bu promo-koddan foydalangansiz.');
-    this.db.prepare('update promo_codes set usedCount = usedCount + 1 where code = ?').run(c.code);
-    this.earn(p, c.reward, 'promo', 'Promo-kod: ' + c.code);
+    await this.db.run('update promo_codes set usedCount = usedCount + 1 where code = ?', c.code);
+    await this.earn(p, c.reward, 'promo', 'Promo-kod: ' + c.code);
     return this.save(p);
   }
 
-  applyReferral(uid, { p_code } = {}) {
-    const p = this.lock(uid);
+  async applyReferral(uid, { p_code } = {}) {
+    const p = await this.lock(uid);
     if (p.referredBy !== '') throw fail('Siz allaqachon referral koddan foydalangansiz.');
     if (p.totalTaps >= 100) throw fail('Referral kod faqat yangi foydalanuvchilar uchun.');
-    const r = this.db.prepare('select * from profiles where referralCode = ?').get(String(p_code || '').toUpperCase().trim());
+    const r = await this.db.get('select * from profiles where referralCode = ?', String(p_code || '').toUpperCase().trim());
     if (!r) throw fail('Bunday referral kod topilmadi.');
     if (r.uid === p.uid || r.referredBy === p.uid) throw fail('Bu kodni ishlata olmaysiz.');
-    const bonus = this.db.prepare("select referralBonus from settings where id='platform'").get()?.referralBonus ?? 1500;
-    this.db.prepare('insert into referrals(referredUid, referrerUid, referredName, bonusCoins, createdAt) values (?,?,?,?,?)').run(
-      p.uid, r.uid, p.displayName, bonus, iso(),
-    );
+    const bonus = (await this.db.get("select referralBonus from settings where id='platform'"))?.referralBonus ?? 1500;
+    await this.db.run('insert into referrals(referredUid, referrerUid, referredName, bonusCoins, createdAt) values (?,?,?,?,?)',
+      p.uid, r.uid, p.displayName, bonus, iso());
     p.referredBy = r.uid;
-    this.earn(p, Math.floor(bonus / 2), 'referral', 'Taklif bonusi (' + r.displayName + ')');
+    await this.earn(p, Math.floor(bonus / 2), 'referral', 'Taklif bonusi (' + r.displayName + ')');
     return this.save(p);
   }
 
-  updateProfile(uid, { p_name, p_username, p_skin, p_frame } = {}) {
-    const p = this.lock(uid);
+  async updateProfile(uid, { p_name, p_username, p_skin, p_frame } = {}) {
+    const p = await this.lock(uid);
     if (typeof p_name === 'string' && p_name.trim() !== '') {
-      const user = this.db.prepare('select * from users where id = ?').get(uid);
+      const user = await this.db.get('select * from users where id = ?', uid);
       p.displayName = p_name.trim().slice(0, 48);
       p.avatarInitial = p.displayName.slice(0, 1).toUpperCase();
       // nickname birinchi marta tanlanganda username ham shu nomdan olinadi
       if (user && !user.hasNickname && p.username === 'player') {
         p.username = sanitizeUsername(p_name) || 'player';
       }
-      this.db.prepare('update users set hasNickname = 1 where id = ?').run(uid);
+      await this.db.run('update users set hasNickname = 1 where id = ?', uid);
     }
     if (typeof p_username === 'string' && p_username !== '') {
       p.username = sanitizeUsername(p_username) || 'player';
@@ -426,18 +426,18 @@ export class Store {
     return this.save(p);
   }
 
-  buyItem(uid, { p_id, p_contact = '' } = {}) {
-    const p = this.lock(uid);
-    const m = this.db.prepare('select * from market_items where id = ? and active = 1').get(p_id);
+  async buyItem(uid, { p_id, p_contact = '' } = {}) {
+    const p = await this.lock(uid);
+    const m = await this.db.get('select * from market_items where id = ? and active = 1', p_id);
     if (!m) throw fail('Mahsulot topilmadi.');
     const real = m.kind === 'reward';
     const contact = String(p_contact || '').trim();
     if (real && contact.length < 3) throw fail('Aloqa ma’lumotini kiriting.');
     if (real && m.stock <= 0) throw fail('Bu sovg‘a tugagan.');
     if (!real && p.inventory.includes(m.id)) throw fail('Bu buyum sizda bor.');
-    this.spend(p, m.price, real ? 'reward_claim' : 'market_buy', m.title);
+    await this.spend(p, m.price, real ? 'reward_claim' : 'market_buy', m.title);
     if (real) {
-      this.db.prepare('update market_items set stock = stock - 1 where id = ?').run(m.id);
+      await this.db.run('update market_items set stock = stock - 1 where id = ?', m.id);
     } else {
       p.inventory.push(m.id);
       if (m.id === 'skin_obsidian_gold') p.coinSkinId = 'obsidian_gold';
@@ -446,35 +446,34 @@ export class Store {
       else if (m.id === 'frame_obsidian_crest') p.frameId = 'obsidian_crest';
     }
     const t = iso();
-    this.db.prepare(
+    await this.db.run(
       `insert into orders(id, buyerUid, buyerName, itemType, itemId, itemTitle, price, status, contactInfo, note, createdAt, updatedAt)
        values (?,?,?,?,?,?,?,?,?,?,?,?)`,
-    ).run(
       randomUUID(), p.uid, p.displayName, real ? 'reward' : 'virtual', m.id, m.title, m.price,
       real ? 'pending' : 'completed', contact.slice(0, 160), real ? 'Admin tasdig‘i kutilmoqda' : '', t, t,
     );
     return this.save(p);
   }
 
-  orderService(uid, { p_id, p_contact, p_note = '' } = {}) {
-    const p = this.lock(uid);
-    const s = this.db.prepare('select * from services where id = ? and active = 1').get(p_id);
+  async orderService(uid, { p_id, p_contact, p_note = '' } = {}) {
+    const p = await this.lock(uid);
+    const s = await this.db.get('select * from services where id = ? and active = 1', p_id);
     if (!s) throw fail('Xizmat topilmadi.');
     const contact = String(p_contact || '').trim();
     if (contact.length < 3) throw fail('Bog‘lanish uchun Telegram yoki telefon kiriting.');
-    this.spend(p, s.price, 'service_order', 'Xizmat: ' + s.title);
+    await this.spend(p, s.price, 'service_order', 'Xizmat: ' + s.title);
     const t = iso();
-    this.db.prepare(
+    await this.db.run(
       `insert into orders(id, buyerUid, buyerName, itemType, itemId, itemTitle, price, status, contactInfo, note, createdAt, updatedAt)
        values (?,?,?,?,?,?,?,?,?,?,?,?)`,
-    ).run(randomUUID(), p.uid, p.displayName, 'service', s.id, s.title, s.price, 'pending', contact.slice(0, 160), String(p_note || '').slice(0, 300), t, t);
+      randomUUID(), p.uid, p.displayName, 'service', s.id, s.title, s.price, 'pending', contact.slice(0, 160), String(p_note || '').slice(0, 300), t, t);
     return this.save(p);
   }
 
-  placeBid(uid, { p_auction, p_amount } = {}) {
-    const a = this.db.prepare('select * from auctions where id = ?').get(p_auction);
+  async placeBid(uid, { p_auction, p_amount } = {}) {
+    const a = await this.db.get('select * from auctions where id = ?', p_auction);
     if (!a) throw fail('Lot topilmadi.');
-    const p = this.lock(uid);
+    const p = await this.lock(uid);
     if (a.status !== 'live' || a.endsAt <= now()) throw fail('Auksion muddati tugagan.');
     const amount = Math.floor(Number(p_amount));
     if (!Number.isFinite(amount)) throw fail('Taklif noto‘g‘ri.');
@@ -483,30 +482,27 @@ export class Store {
     if (a.highestBidderUid === p.uid) {
       p.coins += a.currentBid;
     } else if (a.highestBidderUid) {
-      const prev = this.getProfileRow(a.highestBidderUid);
+      const prev = await this.getProfileRow(a.highestBidderUid);
       if (prev) {
-        this.db.prepare('update profiles set coins = coins + ? where uid = ?').run(a.currentBid, prev.uid);
-        this.db.prepare('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)').run(
-          prev.uid, 'auction_refund', a.currentBid, prev.coins + a.currentBid, ('Qaytarildi: ' + a.title).slice(0, 140), iso(),
-        );
+        await this.db.run('update profiles set coins = coins + ? where uid = ?', a.currentBid, prev.uid);
+        await this.db.run('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)',
+          prev.uid, 'auction_refund', a.currentBid, prev.coins + a.currentBid, ('Qaytarildi: ' + a.title).slice(0, 140), iso());
       }
     }
     if (a.highestBidderUid === p.uid) {
-      this.db.prepare('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)').run(
-        p.uid, 'auction_refund', a.currentBid, p.coins, 'Oldingi taklifingiz qaytdi', iso(),
-      );
+      await this.db.run('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)',
+        p.uid, 'auction_refund', a.currentBid, p.coins, 'Oldingi taklifingiz qaytdi', iso());
     }
-    this.spend(p, amount, 'auction_bid', 'Auksion: ' + a.title);
-    this.db.prepare('update auctions set currentBid = ?, bidCount = bidCount + 1, highestBidderUid = ?, highestBidderName = ? where id = ?').run(
-      amount, p.uid, p.displayName, a.id,
-    );
+    await this.spend(p, amount, 'auction_bid', 'Auksion: ' + a.title);
+    await this.db.run('update auctions set currentBid = ?, bidCount = bidCount + 1, highestBidderUid = ?, highestBidderName = ? where id = ?',
+      amount, p.uid, p.displayName, a.id);
     p.bidCount += 1;
-    this.achieve(p);
+    await this.achieve(p);
     return this.save(p);
   }
 
-  createQuiz(uid, { p_title, p_season, p_questions } = {}) {
-    const p = this.lock(uid);
+  async createQuiz(uid, { p_title, p_season, p_questions } = {}) {
+    const p = await this.lock(uid);
     const title = String(p_title || '').trim();
     if (title.length < 2) throw fail('Test nomini kiriting.');
     if (!Array.isArray(p_questions)) throw fail('Savollar noto‘g‘ri.');
@@ -521,24 +517,24 @@ export class Store {
       if (!String(q.text || '').trim()) throw fail('Savollar noto‘g‘ri.');
     }
     const dayAgo = iso(now() - 24 * 3600 * 1000);
-    const countToday = this.db.prepare('select count(*) as c from quizzes where creatorUid = ? and createdAt > ?').get(uid, dayAgo).c;
+    const countToday = (await this.db.get('select count(*) as c from quizzes where creatorUid = ? and createdAt > ?', uid, dayAgo)).c;
     const rewarded = countToday < 3;
     const id = randomUUID();
-    this.db.prepare(
+    await this.db.run(
       'insert into quizzes(id, creatorUid, creatorName, title, season, questionCount, questions, active, createdAt) values (?,?,?,?,?,?,?,1,?)',
-    ).run(id, uid, p.displayName, title.slice(0, 90), p_season, n, JSON.stringify(p_questions), iso());
+      id, uid, p.displayName, title.slice(0, 90), p_season, n, JSON.stringify(p_questions), iso());
     p.quizzesCreated += 1;
     p.xp += 75;
-    if (rewarded) this.earn(p, 300, 'quiz', 'Friend Quiz yaratildi');
-    this.achieve(p);
-    const quiz = this.quizOut(this.db.prepare('select * from quizzes where id = ?').get(id));
-    return { quiz, profile: this.save(p), rewarded };
+    if (rewarded) await this.earn(p, 300, 'quiz', 'Friend Quiz yaratildi');
+    await this.achieve(p);
+    const quiz = this.quizOut(await this.db.get('select * from quizzes where id = ?', id));
+    return { quiz, profile: await this.save(p), rewarded };
   }
 
-  submitQuiz(uid, { p_quiz, p_answers } = {}) {
-    const q = this.db.prepare('select * from quizzes where id = ? and active = 1').get(p_quiz);
+  async submitQuiz(uid, { p_quiz, p_answers } = {}) {
+    const q = await this.db.get('select * from quizzes where id = ? and active = 1', p_quiz);
     if (!q) throw fail('Test topilmadi.');
-    const p = this.lock(uid);
+    const p = await this.lock(uid);
     if (!Array.isArray(p_answers) || p_answers.length !== q.questionCount) throw fail('Javoblar to‘liq emas.');
     const questions = JSON.parse(q.questions);
     let ok = 0;
@@ -548,76 +544,74 @@ export class Store {
     const pct = Math.round((ok * 100) / q.questionCount);
     const verdict = pct <= 20 ? 'Seni hali yaxshi tanimaydi.' : pct <= 40 ? 'Seni biroz taniydi.' : pct <= 60 ? 'Yomon emas!'
       : pct <= 80 ? 'Seni yaxshi biladi.' : 'Haqiqiy yaqin inson!';
-    const prevAttempt = this.db.prepare('select 1 from quiz_attempts where quizId = ? and takerUid = ?').get(q.id, uid);
+    const prevAttempt = await this.db.get('select 1 as x from quiz_attempts where quizId = ? and takerUid = ?', q.id, uid);
     const first = q.creatorUid !== uid && !prevAttempt;
-    this.db.prepare(
+    await this.db.run(
       `insert into quiz_attempts(quizId, takerUid, takerName, correctCount, wrongCount, totalQuestions, percent, verdict, season, createdAt)
        values (?,?,?,?,?,?,?,?,?,?)`,
-    ).run(q.id, uid, p.displayName, ok, q.questionCount - ok, q.questionCount, pct, verdict, q.season, iso());
+      q.id, uid, p.displayName, ok, q.questionCount - ok, q.questionCount, pct, verdict, q.season, iso());
     const avg = Math.round(((q.avgPercent * q.attemptCount + pct) / (q.attemptCount + 1)));
-    this.db.prepare('update quizzes set attemptCount = attemptCount + 1, avgPercent = ? where id = ?').run(avg, q.id);
+    await this.db.run('update quizzes set attemptCount = attemptCount + 1, avgPercent = ? where id = ?', avg, q.id);
     let reward = 0;
     if (first) {
       reward = 100 + ok * 25;
       p.quizzesTaken += 1;
       p.bestQuizPercent = Math.max(p.bestQuizPercent, pct);
       p.xp += 40;
-      this.earn(p, reward, 'quiz', 'Quiz: ' + q.title);
-      this.achieve(p);
+      await this.earn(p, reward, 'quiz', 'Quiz: ' + q.title);
+      await this.achieve(p);
     }
-    return { profile: this.save(p), reward };
+    return { profile: await this.save(p), reward };
   }
 
-  createClan(uid, { p_name, p_tag, p_desc = '' } = {}) {
-    const p = this.lock(uid);
+  async createClan(uid, { p_name, p_tag, p_desc = '' } = {}) {
+    const p = await this.lock(uid);
     if (p.clanId !== '') throw fail('Avval joriy klandan chiqing.');
     const name = String(p_name || '').trim();
     const tag = String(p_tag || '').trim();
     if (name.length < 2 || tag.length < 2) throw fail('Klan nomi va tegini kiriting.');
     const cleanTag = tag.toUpperCase().slice(0, 8);
-    if (this.db.prepare('select 1 from clans where tag = ?').get(cleanTag)) throw fail('Bu teg band.');
+    if (await this.db.get('select 1 as x from clans where tag = ?', cleanTag)) throw fail('Bu teg band.');
     const cid = randomUUID();
-    this.db.prepare(
+    await this.db.run(
       `insert into clans(id, name, tag, description, ownerUid, ownerName, memberCount, totalCoins, weeklyCoins, createdAt)
        values (?,?,?,?,?,?,1,?,0,?)`,
-    ).run(cid, name.slice(0, 48), cleanTag, String(p_desc || '').trim().slice(0, 220) || 'QAZNA faol jamoasi.', uid, p.displayName, p.lifetimeCoins, iso());
-    this.db.prepare('insert into clan_members(clanId, uid, displayName, role, contribution, joinedAt) values (?,?,?,?,?,?)').run(
-      cid, uid, p.displayName, 'leader', p.lifetimeCoins, iso(),
-    );
+      cid, name.slice(0, 48), cleanTag, String(p_desc || '').trim().slice(0, 220) || 'QAZNA faol jamoasi.', uid, p.displayName, p.lifetimeCoins, iso());
+    await this.db.run('insert into clan_members(clanId, uid, displayName, role, contribution, joinedAt) values (?,?,?,?,?,?)',
+      cid, uid, p.displayName, 'leader', p.lifetimeCoins, iso());
     p.clanId = cid;
     p.clanName = name.slice(0, 48);
-    this.achieve(p);
+    await this.achieve(p);
     return this.save(p);
   }
 
-  joinClan(uid, { p_id } = {}) {
-    const c = this.db.prepare('select * from clans where id = ?').get(p_id);
+  async joinClan(uid, { p_id } = {}) {
+    const c = await this.db.get('select * from clans where id = ?', p_id);
     if (!c) throw fail('Klan topilmadi.');
-    const p = this.lock(uid);
+    const p = await this.lock(uid);
     if (p.clanId !== '') throw fail('Avval joriy klandan chiqing.');
-    this.db.prepare('insert into clan_members(clanId, uid, displayName, role, contribution, joinedAt) values (?,?,?,?,?,?)').run(
-      c.id, uid, p.displayName, 'member', p.lifetimeCoins, iso(),
-    );
-    this.db.prepare('update clans set memberCount = memberCount + 1, totalCoins = totalCoins + ? where id = ?').run(p.lifetimeCoins, c.id);
+    await this.db.run('insert into clan_members(clanId, uid, displayName, role, contribution, joinedAt) values (?,?,?,?,?,?)',
+      c.id, uid, p.displayName, 'member', p.lifetimeCoins, iso());
+    await this.db.run('update clans set memberCount = memberCount + 1, totalCoins = totalCoins + ? where id = ?', p.lifetimeCoins, c.id);
     p.clanId = c.id;
     p.clanName = c.name;
-    this.achieve(p);
+    await this.achieve(p);
     return this.save(p);
   }
 
-  leaveClan(uid) {
-    const p = this.lock(uid);
-    const m = this.db.prepare('select * from clan_members where uid = ?').get(uid);
+  async leaveClan(uid) {
+    const p = await this.lock(uid);
+    const m = await this.db.get('select * from clan_members where uid = ?', uid);
     if (m) {
-      this.db.prepare('delete from clan_members where uid = ?').run(uid);
-      this.db.prepare('update clans set memberCount = max(0, memberCount - 1), totalCoins = max(0, totalCoins - ?) where id = ?').run(m.contribution, m.clanId);
+      await this.db.run('delete from clan_members where uid = ?', uid);
+      await this.db.run('update clans set memberCount = max(0, memberCount - 1), totalCoins = max(0, totalCoins - ?) where id = ?', m.contribution, m.clanId);
       if (m.role === 'leader') {
-        const heir = this.db.prepare('select * from clan_members where clanId = ? order by contribution desc limit 1').get(m.clanId);
+        const heir = await this.db.get('select * from clan_members where clanId = ? order by contribution desc limit 1', m.clanId);
         if (heir) {
-          this.db.prepare("update clan_members set role = 'leader' where uid = ?").run(heir.uid);
-          this.db.prepare('update clans set ownerUid = ?, ownerName = ? where id = ?').run(heir.uid, heir.displayName, m.clanId);
+          await this.db.run("update clan_members set role = 'leader' where uid = ?", heir.uid);
+          await this.db.run('update clans set ownerUid = ?, ownerName = ? where id = ?', heir.uid, heir.displayName, m.clanId);
         } else {
-          this.db.prepare('delete from clans where id = ?').run(m.clanId);
+          await this.db.run('delete from clans where id = ?', m.clanId);
         }
       }
     }
@@ -626,18 +620,17 @@ export class Store {
     return this.save(p);
   }
 
-  sendClanMessage(uid, { p_text } = {}) {
-    const p = this.lock(uid);
+  async sendClanMessage(uid, { p_text } = {}) {
+    const p = await this.lock(uid);
     if (p.clanId === '') throw fail('Siz klanda emassiz.');
     const text = String(p_text || '').trim();
     if (!text) throw fail('Xabar bo‘sh.');
     const minuteAgo = new Date(now() - 60000).toISOString();
-    const recent = this.db.prepare('select count(*) as c from clan_messages where authorUid = ? and createdAt > ?').get(uid, minuteAgo).c;
+    const recent = (await this.db.get('select count(*) as c from clan_messages where authorUid = ? and createdAt > ?', uid, minuteAgo)).c;
     if (recent >= 15) throw fail('Biroz sekinroq yozing.');
-    const res = this.db.prepare('insert into clan_messages(clanId, authorUid, authorName, text, createdAt) values (?,?,?,?,?)').run(
-      p.clanId, uid, p.displayName, text.slice(0, 320), iso(),
-    );
-    return this.db.prepare('select * from clan_messages where id = ?').get(Number(res.lastInsertRowid));
+    const res = await this.db.run('insert into clan_messages(clanId, authorUid, authorName, text, createdAt) values (?,?,?,?,?)',
+      p.clanId, uid, p.displayName, text.slice(0, 320), iso());
+    return this.db.get('select * from clan_messages where id = ?', Number(res.lastInsertRowid));
   }
 
   quizOut(row) {
