@@ -27,6 +27,14 @@ import { ProfileView } from './views/ProfileView';
 import { TapView } from './views/TapView';
 import { TasksView } from './views/TasksView';
 
+const SPARKS = Array.from({ length: 18 }, (_, i) => ({
+  left: (i * 37 + 11) % 100,
+  size: 3 + (i % 4),
+  duration: 11 + (i % 7) * 2,
+  delay: (i * 1.7) % 14,
+  drift: (i % 2 === 0 ? 1 : -1) * (20 + (i % 5) * 16),
+}));
+
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Flame }> = [
   { id: 'boost', label: 'Boost', icon: Flame },
   { id: 'tasks', label: 'Vazifalar', icon: CheckSquare },
@@ -48,11 +56,12 @@ function PlatformShell() {
   } = useApp();
 
   const bgType = settings?.backgroundType || 'default';
+  const bgImage = (settings?.backgroundImage || '').trim();
   let bgStyle: CSSProperties | undefined;
-  if (bgType === 'image' && settings?.backgroundImage) {
+  if (bgType === 'image' && bgImage) {
     bgStyle = {
-      backgroundColor: settings.backgroundColor || '#090909',
-      backgroundImage: `linear-gradient(rgba(9,9,9,0.72), rgba(9,9,9,0.88)), url("${settings.backgroundImage}")`,
+      backgroundColor: settings?.backgroundColor || '#090909',
+      backgroundImage: `linear-gradient(rgba(9,9,9,0.66), rgba(9,9,9,0.86)), url("${bgImage}")`,
       backgroundSize: 'cover',
       backgroundPosition: 'center',
       backgroundAttachment: 'fixed',
@@ -60,21 +69,47 @@ function PlatformShell() {
   } else if (bgType === 'color') {
     bgStyle = { backgroundColor: settings?.backgroundColor || '#090909' };
   }
+  const sparks = SPARKS;
 
   return (
     <div
-      className={`min-h-screen ${bgType === 'default' ? 'app-bg' : ''} text-[#F5F5F5] flex flex-col`}
+      className={`min-h-screen ${bgType === 'default' ? 'app-bg' : ''} text-[#F5F5F5] flex flex-col relative`}
       style={bgStyle}
     >
+      {/* Kuchli fon animatsiyasi: aurora orblari, harakatlanuvchi panjara, uchqunlar */}
+      <div className="qz-fx" aria-hidden="true">
+        <div className="qz-orb qz-orb-1" />
+        <div className="qz-orb qz-orb-2" />
+        <div className="qz-orb qz-orb-3" />
+        <div className="qz-grid" />
+        <div className="qz-scan" />
+        {sparks.map((s, i) => (
+          <span
+            key={i}
+            className="qz-spark"
+            style={{
+              left: `${s.left}%`,
+              width: s.size,
+              height: s.size,
+              animationDuration: `${s.duration}s`,
+              animationDelay: `-${s.delay}s`,
+              ['--drift' as string]: `${s.drift}px`,
+            }}
+          />
+        ))}
+      </div>
+
       {/* Top Bar Contract: 3 clean zones (Wordmark — 5 nav links — 1 primary action) */}
-      <header className="sticky top-0 z-30 h-14 bg-[#090909]/90 backdrop-blur-md border-b border-[#1E1E1E]">
+      <header className="qz-header-line sticky top-0 z-30 h-14 bg-[#090909]/85 backdrop-blur-xl border-b border-[#1E1E1E]">
         <div className="w-full max-w-6xl h-full mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           <button
             onClick={() => setActiveTab('tap')}
             className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E7B94D] rounded-lg"
           >
-            <BrandLogo size={26} />
-            <span className="font-display text-lg font-bold tracking-tight text-[#F5F5F5]">
+            <span className="qz-float">
+              <BrandLogo size={26} />
+            </span>
+            <span className="font-display text-lg font-bold tracking-tight qz-shine">
               QAZNA
             </span>
           </button>
@@ -103,7 +138,7 @@ function PlatformShell() {
             {user ? (
               <button
                 onClick={openAuth}
-                className="min-h-[38px] px-3.5 rounded-xl bg-[#151515] border border-[#242424] hover:border-[#E7B94D]/50 text-xs font-mono font-semibold text-[#E7B94D] tabular-nums whitespace-nowrap shrink-0 transition-colors"
+                className="min-h-[38px] px-3.5 rounded-xl bg-[#151515] border border-[#242424] hover:border-[#E7B94D]/50 text-xs font-mono font-semibold text-[#E7B94D] tabular-nums whitespace-nowrap shrink-0 transition-colors qz-glow"
               >
                 {formatCompact(displayCoins)} coin
               </button>
@@ -120,14 +155,14 @@ function PlatformShell() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 pb-24 md:pb-8">
+      <main className="relative z-10 flex-1 pb-24 md:pb-8">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0, y: 18, scale: 0.985, filter: 'blur(6px)' }}
+            animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, y: -12, scale: 0.985, filter: 'blur(6px)' }}
+            transition={{ duration: 0.3, ease: [0.16, 1.3, 0.3, 1] }}
           >
             {activeTab === 'tap' && <TapView />}
             {activeTab === 'boost' && <BoostView />}
@@ -155,7 +190,13 @@ function PlatformShell() {
                   active ? 'text-[#E7B94D]' : 'text-[#888888]'
                 }`}
               >
-                {active && <motion.span layoutId="nav" className="absolute -top-2 h-0.5 w-8 rounded-full bg-[#E7B94D]" />}
+                {active && (
+                  <motion.span
+                    layoutId="nav"
+                    className="absolute -top-2 h-0.5 w-8 rounded-full bg-[#E7B94D]"
+                    style={{ boxShadow: '0 0 12px rgba(231,185,77,.95)' }}
+                  />
+                )}
                 <Icon className={`w-5 h-5 ${active ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
                 <span className="text-[10px] font-medium tracking-tight whitespace-nowrap">
                   {item.label}

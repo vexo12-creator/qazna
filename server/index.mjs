@@ -78,7 +78,7 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
       let size = 0;
       req.on('data', (c) => {
         size += c.length;
-        if (size > 2 * 1024 * 1024) { reject(apiError('So‘rov juda katta.', 413)); req.destroy(); return; }
+        if (size > 3 * 1024 * 1024) { reject(apiError('So‘rov juda katta.', 413)); req.destroy(); return; }
         chunks.push(c);
       });
       req.on('end', () => {

@@ -351,13 +351,9 @@ async function seed(conn) {
   const ms = Date.now();
   const ins = (sql, params) => conn.run(sql, ...params);
 
-  if (!(await conn.get('select 1 as x from settings where id = ?', 'platform'))) {
-    await ins('insert into settings(id, announcement, updatedAt) values (?,?,?)', [
-      'platform',
-      'QAZNA mavsumiy Friend Quiz ochildi — Qishki Archa va Yozgi Orol bilan do‘stlaringizni sinang.',
-      nowIso,
-    ]);
-  }
+  // Katalog (vazifalar, lotlar, xizmatlar, sovg‘alar, quizlar, promo) faqat YANGI bazada bir marta yoziladi.
+  // Mavjud bazada esa seed qayta ishlamaydi — admin o‘chirgan yozuvlar qaytib paydo bo‘lmaydi.
+  if (await conn.get('select 1 as x from settings where id = ?', 'platform')) return;
 
   const tasks = [
     ['daily_taps_50', '50 marta bosish', 'Bugun QAZNA coinni 50 marta bosing.', 'daily', 400, 50, 'taps', 1],
@@ -429,6 +425,13 @@ async function seed(conn) {
     'insert or ignore into promo_codes(code,reward,maxUses,usedCount,expiresAt,active,description,createdAt) values (?,?,?,0,?,1,?,?)',
     ['QAZNA2026', 2500, 500, ms + 180 * 86400000, 'Boshlang‘ich bonus', nowIso],
   );
+
+  // Sozlama yozuvi oxirida qo‘shiladi: u bor bo‘lsa, seed boshqa ishlamaydi.
+  await ins('insert into settings(id, announcement, updatedAt) values (?,?,?)', [
+    'platform',
+    'QAZNA mavsumiy Friend Quiz ochildi — Qishki Archa va Yozgi Orol bilan do‘stlaringizni sinang.',
+    nowIso,
+  ]);
 }
 
 export function toDbUrl(target) {

@@ -1,5 +1,6 @@
 import { errorText, rows, db, rpc } from '../lib/api';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ChangeEvent } from 'react';
+import { ImagePlus, Loader2, X } from 'lucide-react';
 import {
   Minus,
   Pencil,
@@ -102,6 +103,38 @@ const BG_PRESETS: Array<[string, string]> = [
 
 const inputCls = 'h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]';
 
+/** Telefondan tanlangan rasmni siqib, saqlash uchun data URL qaytaradi. */
+async function fileToBackgroundDataUrl(file: File): Promise<string> {
+  const raw = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Fayl o‘qilmadi.'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error('Rasm ochilmadi.'));
+    im.src = raw;
+  });
+  const maxSide = 1600;
+  const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+  const w = Math.max(1, Math.round((img.width || 1) * scale));
+  const h = Math.max(1, Math.round((img.height || 1) * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return raw;
+  ctx.drawImage(img, 0, 0, w, h);
+  let out = canvas.toDataURL('image/jpeg', 0.82);
+  for (const q of [0.7, 0.58, 0.45, 0.32, 0.22]) {
+    if (out.length <= 1_350_000) break;
+    out = canvas.toDataURL('image/jpeg', q);
+  }
+  return out;
+}
+
 export function AdminPanel() {
   const { user, isAdmin, notify, settings, refreshSettings } = useApp();
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -147,6 +180,7 @@ export function AdminPanel() {
   const [bgType, setBgType] = useState<BackgroundType>(settings?.backgroundType || 'default');
   const [bgColor, setBgColor] = useState(settings?.backgroundColor || '#090909');
   const [bgImage, setBgImage] = useState(settings?.backgroundImage || '');
+  const [bgUploading, setBgUploading] = useState(false);
   const [channelGate, setChannelGate] = useState(Boolean(settings?.channelGate));
   const [channelUsername, setChannelUsername] = useState(settings?.channelUsername || '');
   const [channelUrl, setChannelUrl] = useState(settings?.channelUrl || '');
@@ -356,6 +390,25 @@ export function AdminPanel() {
       dailyBonusBase: Math.max(0, Number(dailyBase) || 500), announcement: announcement.trim().slice(0, 240),
     }), 'update_settings', 'platform', `season=${defSeason}`, 'Platforma sozlamalari saqlandi.');
     if (ok) await refreshSettings();
+  };
+
+  const pickBgImage = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return notify('Faqat rasm faylini tanlang.', 'error');
+    setBgUploading(true);
+    try {
+      const dataUrl = await fileToBackgroundDataUrl(file);
+      if (dataUrl.length > 1_900_000) return notify('Rasm juda katta. Boshqa rasm tanlang.', 'error');
+      setBgImage(dataUrl);
+      setBgType('image');
+      notify('Rasm yuklandi. Saqlashni unutmang.', 'success');
+    } catch (err) {
+      notify(errorText(err), 'error');
+    } finally {
+      setBgUploading(false);
+    }
   };
 
   const saveDesign = async () => {
@@ -863,12 +916,31 @@ export function AdminPanel() {
 
             {bgType === 'image' && (
               <div className="space-y-3">
-                <input
-                  value={bgImage}
-                  onChange={(e) => setBgImage(e.target.value)}
-                  placeholder="Rasm havolasi: https://... yoki /img/..."
-                  className={`${inputCls} w-full`}
-                />
+                <label
+                  className={`flex flex-col items-center justify-center gap-2 h-28 rounded-xl border-2 border-dashed border-[#2A2A2A] bg-[#0D0D0D] cursor-pointer hover:border-[#E7B94D]/60 transition-colors ${bgUploading ? 'opacity-60 pointer-events-none' : ''}`}
+                >
+                  <input type="file" accept="image/*" className="hidden" onChange={pickBgImage} disabled={bgUploading} />
+                  {bgUploading ? (
+                    <Loader2 className="w-6 h-6 text-[#E7B94D] animate-spin" />
+                  ) : (
+                    <ImagePlus className="w-6 h-6 text-[#E7B94D]" />
+                  )}
+                  <span className="text-xs text-[#888888]">
+                    {bgUploading ? 'Rasm tayyorlanmoqda...' : 'Telefondan rasm yuklash (bosing)'}
+                  </span>
+                </label>
+                {bgImage.trim() && (
+                  <div className="relative h-36 rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] overflow-hidden bg-cover bg-center"
+                    style={{ backgroundImage: `linear-gradient(rgba(9,9,9,0.55), rgba(9,9,9,0.8)), url("${bgImage.trim()}")` }}
+                  >
+                    <button
+                      onClick={() => setBgImage('')}
+                      className="absolute top-2 right-2 h-8 px-2.5 rounded-lg bg-[#090909]/80 border border-[#2A2A2A] text-[#F5F5F5] text-xs flex items-center gap-1 hover:border-red-400/60"
+                    >
+                      <X className="w-3.5 h-3.5" /> O‘chirish
+                    </button>
+                  </div>
+                )}
                 <div>
                   <label className="text-xs text-[#888888] block mb-1">Asosiy rang (rasm yuklanmaguncha)</label>
                   <div className="flex flex-wrap gap-2 items-center">
@@ -882,12 +954,6 @@ export function AdminPanel() {
                       />
                     ))}
                   </div>
-                </div>
-                <div
-                  className="h-28 rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] flex items-center justify-center text-xs text-[#888888] bg-cover bg-center"
-                  style={bgImage.trim() ? { backgroundImage: `linear-gradient(rgba(9,9,9,0.72), rgba(9,9,9,0.88)), url("${bgImage.trim()}")` } : undefined}
-                >
-                  {bgImage.trim() ? 'Ko‘rinish' : 'Rasm havolasini kiriting'}
                 </div>
               </div>
             )}
