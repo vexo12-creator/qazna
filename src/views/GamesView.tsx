@@ -34,8 +34,8 @@ interface RewardResponse {
   dailyLimit: number;
 }
 
-function iframeSrc(owned: Set<string>): string {
-  return `/games/chess/index.html${owned.has('game:chess:easy') ? '?easy=1' : ''}`;
+function iframeSrc(key: GameKey, owned: Set<string>): string {
+  return `/games/arena/index.html?game=${key}${owned.has(`game:${key}:easy`) ? '&easy=1' : ''}`;
 }
 
 const bestKey = (k: GameKey) => `qazna_game_best_${k}`;
@@ -280,7 +280,7 @@ export function GamesView() {
           {runId > 0 && meta.embed && (
             <iframe
               key={runId}
-              src={iframeSrc(owned)}
+              src={iframeSrc(meta.key, owned)}
               title={meta.title}
               className="absolute inset-0 w-full h-full border-0 bg-black"
               allow="autoplay; fullscreen; gamepad"

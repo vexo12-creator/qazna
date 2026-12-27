@@ -101,7 +101,7 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
     const data = readFileSync(filePath);
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+      'Cache-Control': ext === '.html' || pathname.startsWith('/games/arena/') ? 'no-cache' : 'public, max-age=3600',
     });
     res.end(data);
     return true;
@@ -412,6 +412,12 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
         admin_adjust_coins: (uid, a) => store.adminAdjustCoins(uid, a),
         game_buy: (uid, a) => store.gameBuy(uid, a),
         game_reward: (uid, a) => store.gameReward(uid, a),
+        arena_create: (uid, a) => store.arenaCreate(uid, a),
+        arena_join: (uid, a) => store.arenaJoin(uid, a),
+        arena_random: (uid, a) => store.arenaRandom(uid, a),
+        arena_state: (uid, a) => store.arenaState(uid, a),
+        arena_move: (uid, a) => store.arenaMove(uid, a),
+        arena_leave: (uid, a) => store.arenaLeave(uid, a),
         apply_referral: (uid, a) => store.applyReferral(uid, a),
         update_profile: (uid, a) => store.updateProfile(uid, a),
         buy_item: (uid, a) => store.buyItem(uid, a),

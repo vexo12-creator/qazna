@@ -288,6 +288,24 @@ CREATE TABLE IF NOT EXISTS admin_logs (
   detail TEXT NOT NULL DEFAULT '',
   createdAt TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS game_rooms (
+  id TEXT PRIMARY KEY,
+  game TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'key',
+  status TEXT NOT NULL DEFAULT 'waiting',
+  hostId TEXT NOT NULL,
+  hostName TEXT NOT NULL DEFAULT 'O‘yinchi',
+  guestId TEXT,
+  guestName TEXT,
+  state TEXT NOT NULL DEFAULT '{}',
+  turn INTEGER NOT NULL DEFAULT 0,
+  version INTEGER NOT NULL DEFAULT 0,
+  lastBy TEXT NOT NULL DEFAULT '',
+  createdAt INTEGER NOT NULL,
+  updatedAt INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_game_rooms_lookup ON game_rooms(game, mode, status, updatedAt);
 `;
 
 const WINTER_QUESTIONS = JSON.stringify([

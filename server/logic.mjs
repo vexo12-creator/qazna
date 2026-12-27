@@ -77,10 +77,44 @@ function fail(msg, status = 400) {
 // Ball → coin: ball / div, bitta o‘yin uchun perRun, kunlik daily limit.
 export const GAME_RULES = {
   chess: { div: 1, perRun: 1200, daily: 5000, title: 'Shaxmat 3D' },
+  billiards: { div: 1, perRun: 1200, daily: 5000, title: 'Billiard 3D' },
+  target: { div: 1, perRun: 1200, daily: 5000, title: 'Nishon 3D' },
+  penalty: { div: 1, perRun: 1200, daily: 5000, title: 'Penalti 3D' },
+  cards: { div: 1, perRun: 1200, daily: 5000, title: 'Karta 21' },
+  checkers: { div: 1, perRun: 1200, daily: 5000, title: 'Shashka 3D' },
+  bomba: { div: 1, perRun: 1200, daily: 5000, title: 'Bomba · Xazina' },
+  quoridor: { div: 1, perRun: 1200, daily: 5000, title: 'Quoridor 3D' },
+  xo: { div: 1, perRun: 1200, daily: 5000, title: 'X-O 3D' },
+  uno: { div: 1, perRun: 1200, daily: 5000, title: 'UNO' },
 };
 export const GAME_ITEMS = {
   chess: { double: 6000, easy: 4000 },
+  billiards: { double: 6000, easy: 4000 },
+  target: { double: 6000, easy: 4000 },
+  penalty: { double: 6000, easy: 4000 },
+  cards: { double: 6000, easy: 4000 },
+  checkers: { double: 6000, easy: 4000 },
+  bomba: { double: 6000, easy: 4000 },
+  quoridor: { double: 6000, easy: 4000 },
+  xo: { double: 6000, easy: 4000 },
+  uno: { double: 6000, easy: 4000 },
 };
+
+const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function roomCode(len = 5) {
+  const bytes = randomBytes(len);
+  let out = '';
+  for (let i = 0; i < len; i += 1) out += ROOM_CODE_CHARS[bytes[i] % ROOM_CODE_CHARS.length];
+  return out;
+}
+function parseRoomState(raw) {
+  try {
+    const v = JSON.parse(raw || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
 
 export function profileOut(row, user) {
   if (!row) return null;
@@ -448,6 +482,127 @@ export class Store {
       await this.earn(p, paid, 'game', 'O‘yin: ' + rule.title);
     }
     return { profile: await this.save(p), reward: paid, dailyLeft: left - paid, dailyLimit: rule.daily };
+  }
+
+  // ---------- Arena: onlayn xonalar (kalit va tasodifiy o‘yinchi) ----------
+  async getProfileRow(uid) {
+    return this.db.get('select * from profiles where uid = ?', uid);
+  }
+
+  arenaRoomOut(room, uid) {
+    if (!room) return null;
+    return {
+      code: room.id,
+      game: room.game,
+      mode: room.mode,
+      status: room.status,
+      hostId: room.hostId,
+      hostName: room.hostName || 'O‘yinchi',
+      guestId: room.guestId || '',
+      guestName: room.guestName || '',
+      seat: room.hostId === uid ? 0 : room.guestId === uid ? 1 : null,
+      state: parseRoomState(room.state),
+      turn: Number(room.turn) || 0,
+      version: Number(room.version) || 0,
+      lastBy: room.lastBy || '',
+      updatedAt: Number(room.updatedAt) || 0,
+    };
+  }
+
+  async arenaCreate(uid, { p_game, p_mode } = {}) {
+    const game = String(p_game || '');
+    if (!GAME_RULES[game]) throw fail('Bunday o‘yin topilmadi.');
+    const mode = p_mode === 'random' ? 'random' : 'key';
+    const profile = await this.getProfileRow(uid);
+    if (!profile) throw fail('Profil topilmadi.');
+    const t = now();
+    await this.db.run('delete from game_rooms where updatedAt < ?', t - 3 * 3600 * 1000);
+    let code = '';
+    for (let i = 0; i < 8; i += 1) {
+      const candidate = roomCode(5);
+      const exists = await this.db.get('select 1 as x from game_rooms where id = ?', candidate);
+      if (!exists) { code = candidate; break; }
+    }
+    if (!code) throw fail('Xona yaratib bo‘lmadi. Qayta urinib ko‘ring.');
+    await this.db.run(
+      'insert into game_rooms(id, game, mode, status, hostId, hostName, state, turn, version, lastBy, createdAt, updatedAt) values (?,?,?,?,?,?,?,?,?,?,?,?)',
+      code, game, mode, 'waiting', uid, String(profile.displayName || 'O‘yinchi').slice(0, 32), '{}', 0, 0, '', t, t,
+    );
+    return this.arenaRoomOut(await this.db.get('select * from game_rooms where id = ?', code), uid);
+  }
+
+  async arenaJoin(uid, { p_code } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    if (!code) throw fail('Xona kalitini kiriting.');
+    const room = await this.db.get('select * from game_rooms where id = ?', code);
+    if (!room) throw fail('Bunday kalitli xona topilmadi.');
+    if (room.hostId === uid || room.guestId === uid) return this.arenaRoomOut(room, uid);
+    if (room.status !== 'waiting' || room.guestId) throw fail('Bu xona band. Boshqa kalit bilan urinib ko‘ring.');
+    const profile = await this.getProfileRow(uid);
+    if (!profile) throw fail('Profil topilmadi.');
+    const t = now();
+    await this.db.run(
+      "update game_rooms set guestId = ?, guestName = ?, status = 'playing', updatedAt = ? where id = ? and status = 'waiting' and (guestId is null or guestId = '')",
+      uid, String(profile.displayName || 'O‘yinchi').slice(0, 32), t, code,
+    );
+    const updated = await this.db.get('select * from game_rooms where id = ?', code);
+    if (!updated || updated.guestId !== uid) throw fail('Bu xona band. Boshqa kalit bilan urinib ko‘ring.');
+    return this.arenaRoomOut(updated, uid);
+  }
+
+  async arenaRandom(uid, { p_game } = {}) {
+    const game = String(p_game || '');
+    if (!GAME_RULES[game]) throw fail('Bunday o‘yin topilmadi.');
+    const fresh = now() - 10 * 60 * 1000;
+    const waiting = await this.db.get(
+      "select * from game_rooms where game = ? and mode = 'random' and status = 'waiting' and hostId != ? and (guestId is null or guestId = '') and updatedAt > ? order by updatedAt asc limit 1",
+      game, uid, fresh,
+    );
+    if (waiting) return this.arenaJoin(uid, { p_code: waiting.id });
+    return this.arenaCreate(uid, { p_game: game, p_mode: 'random' });
+  }
+
+  async arenaState(uid, { p_code } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    const room = await this.db.get('select * from game_rooms where id = ?', code);
+    if (!room) throw fail('Xona topilmadi yoki yopilgan.');
+    if (room.hostId !== uid && room.guestId !== uid) throw fail('Siz bu xonaning a’zosi emassiz.');
+    return this.arenaRoomOut(room, uid);
+  }
+
+  async arenaMove(uid, { p_code, p_state, p_turn } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    const room = await this.db.get('select * from game_rooms where id = ?', code);
+    if (!room) throw fail('Xona topilmadi yoki yopilgan.');
+    if (room.hostId !== uid && room.guestId !== uid) throw fail('Siz bu xonaning a’zosi emassiz.');
+    if (room.status !== 'playing') throw fail('O‘yin hali boshlanmagan yoki tugagan.');
+    let stateStr;
+    try {
+      stateStr = JSON.stringify(p_state ?? {});
+    } catch {
+      throw fail('O‘yin holati noto‘g‘ri.');
+    }
+    if (stateStr.length > 120000) throw fail('O‘yin holati juda katta.');
+    const turn = Number(p_turn) === 1 ? 1 : 0;
+    const t = now();
+    await this.db.run(
+      'update game_rooms set state = ?, turn = ?, version = version + 1, lastBy = ?, updatedAt = ? where id = ? and status = ?',
+      stateStr, turn, uid, t, code, 'playing',
+    );
+    return this.arenaRoomOut(await this.db.get('select * from game_rooms where id = ?', code), uid);
+  }
+
+  async arenaLeave(uid, { p_code } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    const room = await this.db.get('select * from game_rooms where id = ?', code);
+    if (!room) return { ok: true };
+    if (room.hostId !== uid && room.guestId !== uid) return { ok: true };
+    if (room.status === 'waiting' && room.hostId === uid) {
+      await this.db.run('delete from game_rooms where id = ?', code);
+    } else {
+      await this.db.run("update game_rooms set status = 'done', updatedAt = ? where id = ?", now(), code);
+    }
+    return { ok: true };
   }
 
   async applyReferral(uid, { p_code } = {}) {

@@ -1,5 +1,15 @@
 // Gaming: umumiy turlar
-export type GameKey = 'chess';
+export type GameKey =
+  | 'billiards'
+  | 'chess'
+  | 'target'
+  | 'penalty'
+  | 'cards'
+  | 'checkers'
+  | 'bomba'
+  | 'quoridor'
+  | 'xo'
+  | 'uno';
 
 export interface GameProps {
   owned: Set<string>;
