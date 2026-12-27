@@ -1,4 +1,4 @@
-export type NavTab = 'boost' | 'tasks' | 'tap' | 'auction' | 'profile';
+export type NavTab = 'boost' | 'tasks' | 'tap' | 'games' | 'auction' | 'profile';
 
 export type QuizSeason = 'winter' | 'summer';
 
@@ -118,6 +118,8 @@ export type TransactionType =
   | 'service_order'
   | 'market_buy'
   | 'reward_claim'
+  | 'game'
+  | 'game_item'
   | 'promo'
   | 'admin_grant'
   | 'admin_deduct';

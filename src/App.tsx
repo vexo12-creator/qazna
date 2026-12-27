@@ -8,6 +8,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckSquare,
   Flame,
+  Gamepad2,
   Gavel,
   Sparkles,
   User,
@@ -26,6 +27,7 @@ import { BoostView } from './views/BoostView';
 import { ProfileView } from './views/ProfileView';
 import { TapView } from './views/TapView';
 import { TasksView } from './views/TasksView';
+import { GamesView } from './views/GamesView';
 
 const SPARKS = Array.from({ length: 12 }, (_, i) => ({
   left: (i * 37 + 11) % 100,
@@ -39,6 +41,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Flame }> = [
   { id: 'boost', label: 'Boost', icon: Flame },
   { id: 'tasks', label: 'Vazifalar', icon: CheckSquare },
   { id: 'tap', label: 'Bosish', icon: Sparkles },
+  { id: 'games', label: 'O‘yinlar', icon: Gamepad2 },
   { id: 'auction', label: 'Auksion', icon: Gavel },
   { id: 'profile', label: 'Profil', icon: User },
 ];
@@ -122,7 +125,7 @@ function PlatformShell() {
             </span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-6">
+          <nav className="hidden md:flex items-center gap-4 lg:gap-6">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -173,6 +176,7 @@ function PlatformShell() {
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
             {activeTab === 'tap' && <TapView />}
+            {activeTab === 'games' && <GamesView />}
             {activeTab === 'boost' && <BoostView />}
             {activeTab === 'tasks' && <TasksView />}
             {activeTab === 'auction' && <AuctionView />}
@@ -186,7 +190,7 @@ function PlatformShell() {
         aria-label="Asosiy navigatsiya"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0E0E0E] border-t border-[#1F1F1F] pb-safe"
       >
-        <div className="grid grid-cols-5 items-center h-16">
+        <div className="grid grid-cols-6 items-center h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

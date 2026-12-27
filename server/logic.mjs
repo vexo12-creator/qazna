@@ -73,6 +73,19 @@ function fail(msg, status = 400) {
   return e;
 }
 
+// ---------- Gaming: o‘yin mukofoti va buyumlari ----------
+// Ball → coin: ball / div, bitta o‘yin uchun perRun, kunlik daily limit.
+export const GAME_RULES = {
+  racer: { div: 2, perRun: 1200, daily: 6000, title: 'Poyga' },
+  shooter: { div: 3, perRun: 1200, daily: 6000, title: 'Snayper' },
+  hoops: { div: 5, perRun: 1000, daily: 5000, title: 'Basketbol' },
+};
+export const GAME_ITEMS = {
+  racer: { shield: 2500, double: 6000, gold: 9000 },
+  shooter: { scope: 2500, double: 6000, time: 4000 },
+  hoops: { line: 2500, double: 6000, balls: 4000 },
+};
+
 export function profileOut(row, user) {
   if (!row) return null;
   const out = { ...row };
@@ -399,6 +412,46 @@ export class Store {
         p.uid, 'admin_deduct', amount, p.coins, note || 'Admin coin ayirdi', iso());
     }
     return this.save(p);
+  }
+
+  async gameBuy(uid, { p_game, p_item } = {}) {
+    const game = String(p_game || '');
+    const item = String(p_item || '');
+    const price = GAME_ITEMS[game]?.[item];
+    if (!price) throw fail('Bunday o‘yin buyumi topilmadi.');
+    const key = `game:${game}:${item}`;
+    const p = await this.lock(uid);
+    if (p.inventory.includes(key)) throw fail('Bu buyum sizda bor.');
+    await this.spend(p, price, 'game_item', 'O‘yin buyumi: ' + key);
+    p.inventory.push(key);
+    return this.save(p);
+  }
+
+  async gameReward(uid, { p_game, p_score } = {}) {
+    const game = String(p_game || '');
+    const rule = GAME_RULES[game];
+    if (!rule) throw fail('Bunday o‘yin topilmadi.');
+    const rawScore = Math.floor(Number(p_score));
+    if (!Number.isFinite(rawScore) || rawScore < 0) throw fail('Ball noto‘g‘ri.');
+    const score = Math.min(rawScore, 10_000_000);
+    const p = await this.lock(uid);
+    const t = now();
+    let reward = Math.floor(score / rule.div);
+    if (p.inventory.includes(`game:${game}:double`)) reward *= 2;
+    reward = Math.min(reward, rule.perRun);
+    const dayStart = new Date(today(t) + 'T00:00:00+05:00').toISOString();
+    const earnedRow = await this.db.get(
+      "select coalesce(sum(amount), 0) as s from transactions where userId = ? and type = 'game' and createdAt >= ?",
+      uid, dayStart,
+    );
+    const earnedToday = Number(earnedRow?.s || 0);
+    const left = Math.max(0, rule.daily - earnedToday);
+    const paid = Math.max(0, Math.min(reward, left));
+    if (paid > 0) {
+      p.xp += 20;
+      await this.earn(p, paid, 'game', 'O‘yin: ' + rule.title);
+    }
+    return { profile: await this.save(p), reward: paid, dailyLeft: left - paid, dailyLimit: rule.daily };
   }
 
   async applyReferral(uid, { p_code } = {}) {
