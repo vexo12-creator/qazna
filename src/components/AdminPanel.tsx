@@ -1,37 +1,121 @@
-import { errorText, rows, db } from '../lib/api';
+import { errorText, rows, db, rpc } from '../lib/api';
 import { useEffect, useState } from 'react';
 import {
+  Minus,
+  Pencil,
   Plus,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { ASSETS } from '../lib/catalog';
 import { formatCompact } from '../lib/economy';
 import type {
   AdminLogItem,
   AuctionCategory,
   AuctionItem,
+  BackgroundType,
+  MarketItem,
   OrderItem,
   PromoCodeItem,
+  QuizItem,
   QuizSeason,
+  ServiceItem,
   TaskCategory,
   TaskItem,
   TaskMetric,
+  UserProfile,
 } from '../types/domain';
 
-type AdminTab = 'overview' | 'tasks' | 'auctions' | 'promos' | 'orders' | 'settings' | 'logs';
+type AdminTab =
+  | 'overview'
+  | 'users'
+  | 'tasks'
+  | 'auctions'
+  | 'market'
+  | 'services'
+  | 'promos'
+  | 'orders'
+  | 'quizzes'
+  | 'design'
+  | 'logs';
+
+type MarketForm = {
+  id: string;
+  kind: 'virtual' | 'reward';
+  category: string;
+  title: string;
+  description: string;
+  price: string;
+  stock: string;
+  imageUrl: string;
+  accent: string;
+  active: boolean;
+};
+
+type ServiceForm = {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  price: string;
+  sellerName: string;
+  sellerHandle: string;
+  deliveryDays: string;
+  active: boolean;
+};
+
+const EMPTY_MARKET: MarketForm = {
+  id: '',
+  kind: 'reward',
+  category: 'Real Sovg‘a',
+  title: '',
+  description: '',
+  price: '10000',
+  stock: '5',
+  imageUrl: '',
+  accent: '#E7B94D',
+  active: true,
+};
+
+const EMPTY_SERVICE: ServiceForm = {
+  id: '',
+  title: '',
+  description: '',
+  category: 'other',
+  price: '5000',
+  sellerName: '',
+  sellerHandle: '',
+  deliveryDays: '1',
+  active: true,
+};
+
+const BG_PRESETS: Array<[string, string]> = [
+  ['Qora', '#090909'],
+  ['Ko‘k', '#0B1B2B'],
+  ['Zumrad', '#0C1F17'],
+  ['Binafsha', '#171129'],
+  ['Sharq', '#201408'],
+  ['Qizil', '#220E0E'],
+  ['Tungi', '#0D1117'],
+  ['Oltin', '#1D180C'],
+];
+
+const inputCls = 'h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]';
 
 export function AdminPanel() {
-  const { user, isAdmin, notify, settings } = useApp();
+  const { user, isAdmin, notify, settings, refreshSettings } = useApp();
   const [tab, setTab] = useState<AdminTab>('overview');
-  const [counts, setCounts] = useState({ users: 0, auctions: 0, quizzes: 0, orders: 0, tasks: 0 });
+  const [counts, setCounts] = useState({ users: 0, auctions: 0, quizzes: 0, orders: 0, tasks: 0, market: 0, services: 0 });
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [auctions, setAuctions] = useState<AuctionItem[]>([]);
   const [promos, setPromos] = useState<PromoCodeItem[]>([]);
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [logs, setLogs] = useState<AdminLogItem[]>([]);
-  
+  const [items, setItems] = useState<MarketItem[]>([]);
+  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+
   // Forms
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskReward, setNewTaskReward] = useState('500');
@@ -47,10 +131,39 @@ export function AdminPanel() {
   const [newPromoReward, setNewPromoReward] = useState('1500');
   const [newPromoMax, setNewPromoMax] = useState('100');
 
+  const [itemForm, setItemForm] = useState<MarketForm>(EMPTY_MARKET);
+  const [serviceForm, setServiceForm] = useState<ServiceForm>(EMPTY_SERVICE);
+
+  const [coinTarget, setCoinTarget] = useState<UserProfile | null>(null);
+  const [coinAmount, setCoinAmount] = useState('1000');
+  const [coinNote, setCoinNote] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+
+  // Sozlamalar
   const [announcement, setAnnouncement] = useState(settings?.announcement || '');
   const [defSeason, setDefSeason] = useState<QuizSeason>(settings?.defaultQuizSeason || 'winter');
   const [refBonus, setRefBonus] = useState(String(settings?.referralBonus ?? 1500));
   const [dailyBase, setDailyBase] = useState(String(settings?.dailyBonusBase ?? 500));
+  const [bgType, setBgType] = useState<BackgroundType>(settings?.backgroundType || 'default');
+  const [bgColor, setBgColor] = useState(settings?.backgroundColor || '#090909');
+  const [bgImage, setBgImage] = useState(settings?.backgroundImage || '');
+  const [channelGate, setChannelGate] = useState(Boolean(settings?.channelGate));
+  const [channelUsername, setChannelUsername] = useState(settings?.channelUsername || '');
+  const [channelUrl, setChannelUrl] = useState(settings?.channelUrl || '');
+
+  useEffect(() => {
+    if (!settings) return;
+    setAnnouncement(settings.announcement || '');
+    setDefSeason(settings.defaultQuizSeason || 'winter');
+    setRefBonus(String(settings.referralBonus ?? 1500));
+    setDailyBase(String(settings.dailyBonusBase ?? 500));
+    setBgType(settings.backgroundType || 'default');
+    setBgColor(settings.backgroundColor || '#090909');
+    setBgImage(settings.backgroundImage || '');
+    setChannelGate(Boolean(settings.channelGate));
+    setChannelUsername(settings.channelUsername || '');
+    setChannelUrl(settings.channelUrl || '');
+  }, [settings]);
 
   const logAction = async (action: string, target: string, detail: string) => {
     await db.from('admin_logs').insert({ adminEmail: user?.email ?? '', action, target, detail: detail.slice(0, 320) });
@@ -59,13 +172,19 @@ export function AdminPanel() {
   const refresh = async () => {
     if (!isAdmin) return;
     const count = async (t: string) => (await db.from(t).select('*', { count: 'exact', head: true })).count ?? 0;
-    const [u, a, q, o, t] = await Promise.all(['profiles', 'auctions', 'quizzes', 'orders', 'tasks'].map(count));
-    setCounts({ users: u, auctions: a, quizzes: q, orders: o, tasks: t });
+    const [u, a, q, o, t, m, s] = await Promise.all(
+      ['profiles', 'auctions', 'quizzes', 'orders', 'tasks', 'market_items', 'services'].map(count),
+    );
+    setCounts({ users: u, auctions: a, quizzes: q, orders: o, tasks: t, market: m, services: s });
     setTasks(await rows<TaskItem>(db.from('tasks').select('*').order('sortOrder').limit(40)));
     setAuctions(await rows<AuctionItem>(db.from('auctions').select('*').limit(30)));
     setPromos(await rows<PromoCodeItem>(db.from('promo_codes').select('*').limit(30)));
     setOrders(await rows<OrderItem>(db.from('orders').select('*').order('createdAt', { ascending: false }).limit(40)));
     setLogs(await rows<AdminLogItem>(db.from('admin_logs').select('*').order('id', { ascending: false }).limit(25)));
+    setItems(await rows<MarketItem>(db.from('market_items').select('*').order('createdAt', { ascending: false }).limit(100)));
+    setServices(await rows<ServiceItem>(db.from('services').select('*').limit(100)));
+    setQuizzes(await rows<QuizItem>(db.from('quizzes').select('*').order('createdAt', { ascending: false }).limit(60)));
+    setUsers(await rows<UserProfile>(db.from('profiles').select('*').order('createdAt', { ascending: false }).limit(100)));
   };
 
   useEffect(() => {
@@ -94,6 +213,7 @@ export function AdminPanel() {
     return true;
   };
 
+  // ---------- Vazifalar ----------
   const addTask = async () => {
     if (!newTaskTitle.trim()) return;
     const title = newTaskTitle.trim().slice(0, 90);
@@ -105,17 +225,19 @@ export function AdminPanel() {
     if (await write(db.from('tasks').insert(task), 'create_task', title, title, 'Yangi vazifa qo‘shildi.')) setNewTaskTitle('');
   };
 
+  // ---------- Auksion ----------
   const addAuction = async () => {
     if (!newAucTitle.trim()) return;
     const start = Math.max(100, Number(newAucPrice) || 10000);
     const lot = {
       title: newAucTitle.trim().slice(0, 90), description: 'Rasmiy QAZNA auksion loti.', category: newAucCat,
-      imageUrl: ASSETS.giftbox, startPrice: start, currentBid: start, minStep: Math.max(100, Math.round(start * 0.05)),
+      imageUrl: '/img/giftbox.jpg', startPrice: start, currentBid: start, minStep: Math.max(100, Math.round(start * 0.05)),
       endsAt: Date.now() + 1000 * 60 * 60 * 36,
     };
     if (await write(db.from('auctions').insert(lot), 'create_auction', lot.title, lot.title, 'Auksion loti qo‘shildi.')) setNewAucTitle('');
   };
 
+  // ---------- Promo ----------
   const addPromo = async () => {
     const code = newPromoCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (code.length < 3) return notify('Kod kamida 3 belgidan iborat bo‘lsin.', 'error');
@@ -126,16 +248,134 @@ export function AdminPanel() {
     if (await write(db.from('promo_codes').insert(promo), 'create_promo', code, `${newPromoReward} coin`, `Promo-kod yaratildi: ${code}`)) setNewPromoCode('');
   };
 
+  // ---------- Bozor / real sovg‘alar ----------
+  const saveItem = async () => {
+    const title = itemForm.title.trim();
+    if (!title) return notify('Nom kiriting.', 'error');
+    const payload = {
+      kind: itemForm.kind,
+      category: itemForm.category.trim() || (itemForm.kind === 'reward' ? 'Real Sovg‘a' : 'Umumiy'),
+      title: title.slice(0, 90),
+      description: itemForm.description.trim().slice(0, 300),
+      price: Math.max(1, Math.floor(Number(itemForm.price) || 0)),
+      stock: Math.max(0, Math.floor(Number(itemForm.stock) || 0)),
+      imageUrl: itemForm.imageUrl.trim(),
+      accent: itemForm.accent || '#E7B94D',
+      active: itemForm.active ? 1 : 0,
+    };
+    if (itemForm.id) {
+      if (await write(db.from('market_items').update(payload).eq('id', itemForm.id), 'update_market_item', itemForm.id, payload.title, 'Sovg‘a yangilandi.')) {
+        setItemForm(EMPTY_MARKET);
+      }
+    } else {
+      const id = 'm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      if (await write(db.from('market_items').insert({ id, ...payload }), 'create_market_item', id, payload.title, 'Yangi sovg‘a qo‘shildi.')) {
+        setItemForm(EMPTY_MARKET);
+      }
+    }
+  };
+
+  const editItem = (item: MarketItem) => {
+    setItemForm({
+      id: item.id, kind: item.kind, category: item.category, title: item.title, description: item.description,
+      price: String(item.price), stock: String(item.stock), imageUrl: item.imageUrl || '',
+      accent: item.accent || '#E7B94D', active: Boolean(item.active),
+    });
+  };
+
+  const deleteItem = async (item: MarketItem) => {
+    await write(db.from('market_items').delete().eq('id', item.id), 'delete_market_item', item.id, item.title, 'Sovg‘a o‘chirildi.');
+  };
+
+  // ---------- Xizmatlar ----------
+  const saveService = async () => {
+    const title = serviceForm.title.trim();
+    if (!title) return notify('Xizmat nomini kiriting.', 'error');
+    const payload = {
+      title: title.slice(0, 90),
+      description: serviceForm.description.trim().slice(0, 300),
+      category: serviceForm.category.trim() || 'other',
+      price: Math.max(1, Math.floor(Number(serviceForm.price) || 0)),
+      sellerName: serviceForm.sellerName.trim().slice(0, 60) || 'QAZNA',
+      sellerHandle: serviceForm.sellerHandle.trim().slice(0, 40),
+      deliveryDays: Math.max(1, Math.floor(Number(serviceForm.deliveryDays) || 1)),
+      active: serviceForm.active ? 1 : 0,
+    };
+    if (serviceForm.id) {
+      if (await write(db.from('services').update(payload).eq('id', serviceForm.id), 'update_service', serviceForm.id, payload.title, 'Xizmat yangilandi.')) {
+        setServiceForm(EMPTY_SERVICE);
+      }
+    } else {
+      const id = 'srv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      if (await write(db.from('services').insert({ id, ...payload }), 'create_service', id, payload.title, 'Yangi xizmat qo‘shildi.')) {
+        setServiceForm(EMPTY_SERVICE);
+      }
+    }
+  };
+
+  const editService = (s: ServiceItem) => {
+    setServiceForm({
+      id: s.id, title: s.title, description: s.description, category: s.category, price: String(s.price),
+      sellerName: s.sellerName, sellerHandle: s.sellerHandle || '', deliveryDays: String(s.deliveryDays), active: Boolean(s.active),
+    });
+  };
+
+  const deleteService = async (s: ServiceItem) => {
+    await write(db.from('services').delete().eq('id', s.id), 'delete_service', s.id, s.title, 'Xizmat o‘chirildi.');
+  };
+
+  // ---------- Quizlar ----------
+  const deleteQuiz = async (q: QuizItem) => {
+    await write(db.from('quizzes').delete().eq('id', q.id), 'delete_quiz', q.id, q.title, 'Quiz o‘chirildi.');
+  };
+
+  // ---------- Foydalanuvchilar: coin qo‘shish / ayirish ----------
+  const adjustCoins = async (sign: 1 | -1) => {
+    if (!coinTarget) return notify('Avval foydalanuvchini tanlang.', 'error');
+    const amount = Math.floor(Math.abs(Number(coinAmount) || 0)) * sign;
+    if (!amount) return notify('Summani kiriting.', 'error');
+    try {
+      const updated = await rpc<UserProfile>('admin_adjust_coins', { p_uid: coinTarget.uid, p_amount: amount, p_note: coinNote.trim() });
+      await logAction(sign > 0 ? 'add_coins' : 'deduct_coins', coinTarget.displayName, `${amount} coin`);
+      setCoinTarget(updated);
+      await refresh();
+      notify(sign > 0 ? `+${amount} coin qo‘shildi.` : `${Math.abs(amount)} coin ayirildi.`, 'success');
+    } catch (e) {
+      notify(errorText(e), 'error');
+    }
+  };
+
+  // ---------- Sozlamalar ----------
   const setOrderStatus = async (ord: OrderItem, status: OrderItem['status']) => {
     await write(db.from('orders').update({ status }).eq('id', ord.id), 'update_order', ord.id, `${ord.itemTitle} -> ${status}`, 'Buyurtma holati yangilandi.');
   };
 
   const saveSettings = async () => {
-    await write(db.from('settings').upsert({
+    const ok = await write(db.from('settings').upsert({
       id: 'platform', defaultQuizSeason: defSeason, referralBonus: Math.max(0, Number(refBonus) || 1500),
       dailyBonusBase: Math.max(0, Number(dailyBase) || 500), announcement: announcement.trim().slice(0, 240),
     }), 'update_settings', 'platform', `season=${defSeason}`, 'Platforma sozlamalari saqlandi.');
+    if (ok) await refreshSettings();
   };
+
+  const saveDesign = async () => {
+    const ok = await write(db.from('settings').upsert({
+      id: 'platform',
+      backgroundType: bgType,
+      backgroundColor: bgColor || '#090909',
+      backgroundImage: bgImage.trim(),
+      channelGate: channelGate ? 1 : 0,
+      channelUsername: channelUsername.trim().replace(/^@/, ''),
+      channelUrl: channelUrl.trim(),
+    }), 'update_design', 'platform', `bg=${bgType}`, 'Dizayn va kanal sozlamalari saqlandi.');
+    if (ok) await refreshSettings();
+  };
+
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q) || u.uid.toLowerCase().includes(q);
+  });
 
   return (
     <div className="space-y-5">
@@ -144,17 +384,20 @@ export function AdminPanel() {
           <ShieldCheck className="w-5 h-5 text-[#E7B94D]" />
           <h3 className="font-display text-xl font-semibold text-[#F5F5F5]">Admin Dashboard</h3>
         </div>
-        
       </div>
 
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {([
           ['overview', 'Umumiy'],
+          ['users', 'Foydalanuvchilar'],
           ['tasks', 'Vazifalar'],
           ['auctions', 'Auksion'],
+          ['market', 'Bozor / Sovg‘alar'],
+          ['services', 'Xizmatlar'],
           ['promos', 'Promo'],
           ['orders', 'Buyurtmalar'],
-          ['settings', 'Sozlamalar'],
+          ['quizzes', 'Quizlar'],
+          ['design', 'Dizayn va kanal'],
           ['logs', 'Audit log'],
         ] as Array<[AdminTab, string]>).map(([id, label]) => (
           <button
@@ -170,10 +413,12 @@ export function AdminPanel() {
       </div>
 
       {tab === 'overview' && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
           {[
             ['Foydalanuvchilar', counts.users],
             ['Auksion lotlar', counts.auctions],
+            ['Bozor buyumlari', counts.market],
+            ['Xizmatlar', counts.services],
             ['Friend Quizlar', counts.quizzes],
             ['Buyurtmalar', counts.orders],
             ['Vazifalar', counts.tasks],
@@ -186,12 +431,94 @@ export function AdminPanel() {
         </div>
       )}
 
+      {tab === 'users' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-[#151515] border border-[#242424] p-4 space-y-3">
+            <div className="text-sm font-semibold text-[#F5F5F5]">Coin qo‘shish / ayirish</div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <input
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Ism, username yoki ID bo‘yicha qidirish"
+                className={`${inputCls} sm:col-span-2`}
+              />
+              <input
+                type="number"
+                value={coinAmount}
+                onChange={(e) => setCoinAmount(e.target.value)}
+                placeholder="Summa"
+                className={inputCls}
+              />
+              <input
+                value={coinNote}
+                onChange={(e) => setCoinNote(e.target.value)}
+                placeholder="Izoh (majburiy emas)"
+                className={inputCls}
+              />
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="text-xs text-[#888888] flex-1">
+                {coinTarget ? (
+                  <span>
+                    Tanlangan: <span className="text-[#F5F5F5] font-medium">{coinTarget.displayName}</span> · balans{' '}
+                    <span className="font-mono text-[#E7B94D] tabular-nums">{formatCompact(coinTarget.coins)}</span> coin
+                  </span>
+                ) : (
+                  'Pastdagi ro‘yxatdan foydalanuvchini tanlang.'
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => adjustCoins(1)}
+                  disabled={!coinTarget}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#E7B94D] text-[#090909] text-xs font-semibold flex items-center gap-1 disabled:opacity-40"
+                >
+                  <Plus className="w-4 h-4" /> Qo‘shish
+                </button>
+                <button
+                  onClick={() => adjustCoins(-1)}
+                  disabled={!coinTarget}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#1F1F1F] border border-[#2A2A2A] text-[#F5F5F5] text-xs font-semibold flex items-center gap-1 disabled:opacity-40"
+                >
+                  <Minus className="w-4 h-4" /> Ayirish
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="divide-y divide-[#222222] rounded-2xl bg-[#151515] border border-[#242424] max-h-[420px] overflow-y-auto">
+            {filteredUsers.length === 0 ? (
+              <div className="p-6 text-center text-sm text-[#888888]">Foydalanuvchilar topilmadi.</div>
+            ) : (
+              filteredUsers.map((u) => (
+                <button
+                  key={u.uid}
+                  onClick={() => setCoinTarget(u)}
+                  className={`w-full text-left p-3.5 flex items-center justify-between gap-3 ${
+                    coinTarget?.uid === u.uid ? 'bg-[#1C1A12]' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm text-[#F5F5F5] truncate">
+                      {u.displayName} <span className="text-xs text-[#888888]">@{u.username}</span>
+                    </div>
+                    <div className="text-[11px] font-mono text-[#888888] truncate">
+                      {u.uid.slice(0, 12)}…{u.telegramId ? ` · TG ${u.telegramId}` : ''}
+                    </div>
+                  </div>
+                  <div className="font-mono text-sm text-[#E7B94D] tabular-nums shrink-0">{formatCompact(u.coins)}</div>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
       {tab === 'tasks' && (
         <div className="space-y-4">
           <div className="rounded-2xl bg-[#151515] border border-[#242424] p-4 grid grid-cols-1 sm:grid-cols-5 gap-2.5">
-            <input value={newTaskTitle} onChange={(e) => setNewTaskTitle(e.target.value)} placeholder="Vazifa nomi" className="sm:col-span-2 h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
-            <input type="number" value={newTaskReward} onChange={(e) => setNewTaskReward(e.target.value)} placeholder="Mukofot" className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
-            <select value={newTaskCat} onChange={(e) => setNewTaskCat(e.target.value as TaskCategory)} className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-2 text-sm text-[#F5F5F5]">
+            <input value={newTaskTitle} onChange={(e) => setNewTaskTitle(e.target.value)} placeholder="Vazifa nomi" className={`${inputCls} sm:col-span-2`} />
+            <input type="number" value={newTaskReward} onChange={(e) => setNewTaskReward(e.target.value)} placeholder="Mukofot" className={inputCls} />
+            <select value={newTaskCat} onChange={(e) => setNewTaskCat(e.target.value as TaskCategory)} className={`${inputCls} px-2`}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="special">Special</option>
@@ -201,14 +528,14 @@ export function AdminPanel() {
             <button onClick={addTask} className="h-10 rounded-xl bg-[#E7B94D] text-[#090909] font-semibold text-sm flex items-center justify-center gap-1">
               <Plus className="w-4 h-4" /> Qo‘shish
             </button>
-            <select value={newTaskMetric} onChange={(e) => setNewTaskMetric(e.target.value as TaskMetric)} className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-2 text-sm text-[#F5F5F5]">
+            <select value={newTaskMetric} onChange={(e) => setNewTaskMetric(e.target.value as TaskMetric)} className={`${inputCls} px-2`}>
               <option value="taps">taps</option>
               <option value="coins">coins</option>
               <option value="referrals">referrals</option>
               <option value="quizzes_created">quizzes_created</option>
               <option value="social_visit">social_visit</option>
             </select>
-            <input type="number" value={newTaskTarget} onChange={(e) => setNewTaskTarget(e.target.value)} placeholder="Maqsad" className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
+            <input type="number" value={newTaskTarget} onChange={(e) => setNewTaskTarget(e.target.value)} placeholder="Maqsad" className={inputCls} />
           </div>
           <div className="divide-y divide-[#222222] rounded-2xl bg-[#151515] border border-[#242424]">
             {tasks.map((t) => (
@@ -219,9 +546,7 @@ export function AdminPanel() {
                 </div>
                 <button
                   onClick={async () => {
-                    await db.from('tasks').delete().eq('id', t.id);
-                    await logAction('delete_task', t.id, t.title);
-                    await refresh();
+                    await write(db.from('tasks').delete().eq('id', t.id), 'delete_task', t.id, t.title, 'Vazifa o‘chirildi.');
                   }}
                   className="p-2 text-[#888888] hover:text-red-400"
                 >
@@ -236,9 +561,9 @@ export function AdminPanel() {
       {tab === 'auctions' && (
         <div className="space-y-4">
           <div className="rounded-2xl bg-[#151515] border border-[#242424] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <input value={newAucTitle} onChange={(e) => setNewAucTitle(e.target.value)} placeholder="Lot nomi" className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
-            <input type="number" value={newAucPrice} onChange={(e) => setNewAucPrice(e.target.value)} placeholder="Boshlang‘ich narx" className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
-            <select value={newAucCat} onChange={(e) => setNewAucCat(e.target.value as AuctionCategory)} className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-2 text-sm text-[#F5F5F5]">
+            <input value={newAucTitle} onChange={(e) => setNewAucTitle(e.target.value)} placeholder="Lot nomi" className={inputCls} />
+            <input type="number" value={newAucPrice} onChange={(e) => setNewAucPrice(e.target.value)} placeholder="Boshlang‘ich narx" className={inputCls} />
+            <select value={newAucCat} onChange={(e) => setNewAucCat(e.target.value as AuctionCategory)} className={`${inputCls} px-2`}>
               <option value="gadgets">Gadjetlar</option>
               <option value="men">Erkaklar</option>
               <option value="women">Ayollar</option>
@@ -254,20 +579,161 @@ export function AdminPanel() {
                   <div className="text-sm text-[#F5F5F5]">{a.title}</div>
                   <div className="text-xs text-[#888888] tabular-nums">{formatCompact(a.currentBid)} coin · {a.bidCount} taklif · {a.status}</div>
                 </div>
-                {a.status === 'live' && (
+                <div className="flex items-center gap-2">
+                  {a.status === 'live' && (
+                    <button
+                      onClick={async () => {
+                        await write(db.from('auctions').update({ status: 'ended' }).eq('id', a.id), 'end_auction', a.id, a.title, 'Auksion yakunlandi.');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#1F1F1F] text-xs text-[#E7B94D]"
+                    >
+                      Yakunlash
+                    </button>
+                  )}
                   <button
                     onClick={async () => {
-                      await db.from('auctions').update({ status: 'ended' }).eq('id', a.id);
-                      await logAction('end_auction', a.id, a.title);
-                      await refresh();
+                      await write(db.from('auctions').delete().eq('id', a.id), 'delete_auction', a.id, a.title, 'Lot o‘chirildi.');
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-[#1F1F1F] text-xs text-[#E7B94D]"
+                    className="p-2 text-[#888888] hover:text-red-400"
                   >
-                    Yakunlash
+                    <Trash2 className="w-4 h-4" />
                   </button>
-                )}
+                </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'market' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-[#151515] border border-[#242424] p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold text-[#F5F5F5]">
+                {itemForm.id ? 'Sovg‘a / buyumni tahrirlash' : 'Yangi sovg‘a yoki buyum qo‘shish'}
+              </div>
+              {itemForm.id && (
+                <button onClick={() => setItemForm(EMPTY_MARKET)} className="text-xs text-[#888888] hover:text-[#F5F5F5]">
+                  Bekor qilish
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <select
+                value={itemForm.kind}
+                onChange={(e) => setItemForm({ ...itemForm, kind: e.target.value as 'virtual' | 'reward', category: e.target.value === 'reward' ? 'Real Sovg‘a' : 'Umumiy' })}
+                className={`${inputCls} px-2`}
+              >
+                <option value="reward">Real sovg‘a</option>
+                <option value="virtual">Virtual buyum</option>
+              </select>
+              <input value={itemForm.category} onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })} placeholder="Kategoriya" className={inputCls} />
+              <input value={itemForm.title} onChange={(e) => setItemForm({ ...itemForm, title: e.target.value })} placeholder="Nomi" className={`${inputCls} sm:col-span-2`} />
+              <input value={itemForm.description} onChange={(e) => setItemForm({ ...itemForm, description: e.target.value })} placeholder="Tavsif" className={`${inputCls} sm:col-span-2`} />
+              <input type="number" value={itemForm.price} onChange={(e) => setItemForm({ ...itemForm, price: e.target.value })} placeholder="Narx (coin)" className={inputCls} />
+              <input type="number" value={itemForm.stock} onChange={(e) => setItemForm({ ...itemForm, stock: e.target.value })} placeholder="Zaxira (dona)" className={inputCls} />
+              <input value={itemForm.imageUrl} onChange={(e) => setItemForm({ ...itemForm, imageUrl: e.target.value })} placeholder="Rasm URL (/img/giftbox.jpg yoki https://...)" className={`${inputCls} sm:col-span-2`} />
+              <input value={itemForm.accent} onChange={(e) => setItemForm({ ...itemForm, accent: e.target.value })} placeholder="Rang (#E7B94D)" className={inputCls} />
+              <button
+                onClick={() => setItemForm({ ...itemForm, active: !itemForm.active })}
+                className={`h-10 rounded-xl text-xs font-semibold border ${itemForm.active ? 'bg-[#1C1A12] border-[#E7B94D]/50 text-[#E7B94D]' : 'bg-[#1F1F1F] border-[#2A2A2A] text-[#888888]'}`}
+              >
+                {itemForm.active ? 'Faol' : 'O‘chiq'}
+              </button>
+              <button onClick={saveItem} className="h-10 rounded-xl bg-[#E7B94D] text-[#090909] font-semibold text-sm sm:col-span-2 flex items-center justify-center gap-1">
+                {itemForm.id ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                {itemForm.id ? 'Saqlash' : 'Qo‘shish'}
+              </button>
+            </div>
+          </div>
+          <div className="divide-y divide-[#222222] rounded-2xl bg-[#151515] border border-[#242424]">
+            {items.length === 0 ? (
+              <div className="p-6 text-center text-sm text-[#888888]">Buyumlar yo‘q.</div>
+            ) : (
+              items.map((item) => (
+                <div key={item.id} className="p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm text-[#F5F5F5] truncate">
+                      {item.title}{' '}
+                      <span className="text-[11px] text-[#888888]">· {item.kind === 'reward' ? 'Real sovg‘a' : 'Virtual'}{item.active ? '' : ' · o‘chiq'}</span>
+                    </div>
+                    <div className="text-xs text-[#888888] tabular-nums truncate">
+                      {item.category} · {formatCompact(item.price)} coin · zaxira {item.stock}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button onClick={() => editItem(item)} className="p-2 text-[#888888] hover:text-[#E7B94D]" aria-label="Tahrirlash">
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => deleteItem(item)} className="p-2 text-[#888888] hover:text-red-400" aria-label="O‘chirish">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'services' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-[#151515] border border-[#242424] p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold text-[#F5F5F5]">
+                {serviceForm.id ? 'Xizmatni tahrirlash' : 'Yangi xizmat qo‘shish'}
+              </div>
+              {serviceForm.id && (
+                <button onClick={() => setServiceForm(EMPTY_SERVICE)} className="text-xs text-[#888888] hover:text-[#F5F5F5]">
+                  Bekor qilish
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <input value={serviceForm.title} onChange={(e) => setServiceForm({ ...serviceForm, title: e.target.value })} placeholder="Xizmat nomi" className={`${inputCls} sm:col-span-2`} />
+              <input value={serviceForm.category} onChange={(e) => setServiceForm({ ...serviceForm, category: e.target.value })} placeholder="Kategoriya" className={inputCls} />
+              <input type="number" value={serviceForm.price} onChange={(e) => setServiceForm({ ...serviceForm, price: e.target.value })} placeholder="Narx (coin)" className={inputCls} />
+              <input value={serviceForm.description} onChange={(e) => setServiceForm({ ...serviceForm, description: e.target.value })} placeholder="Tavsif" className={`${inputCls} sm:col-span-4`} />
+              <input value={serviceForm.sellerName} onChange={(e) => setServiceForm({ ...serviceForm, sellerName: e.target.value })} placeholder="Sotuvchi nomi" className={inputCls} />
+              <input value={serviceForm.sellerHandle} onChange={(e) => setServiceForm({ ...serviceForm, sellerHandle: e.target.value })} placeholder="@username" className={inputCls} />
+              <input type="number" value={serviceForm.deliveryDays} onChange={(e) => setServiceForm({ ...serviceForm, deliveryDays: e.target.value })} placeholder="Topshirish (kun)" className={inputCls} />
+              <button
+                onClick={() => setServiceForm({ ...serviceForm, active: !serviceForm.active })}
+                className={`h-10 rounded-xl text-xs font-semibold border ${serviceForm.active ? 'bg-[#1C1A12] border-[#E7B94D]/50 text-[#E7B94D]' : 'bg-[#1F1F1F] border-[#2A2A2A] text-[#888888]'}`}
+              >
+                {serviceForm.active ? 'Faol' : 'O‘chiq'}
+              </button>
+              <button onClick={saveService} className="h-10 rounded-xl bg-[#E7B94D] text-[#090909] font-semibold text-sm sm:col-span-2 flex items-center justify-center gap-1">
+                {serviceForm.id ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                {serviceForm.id ? 'Saqlash' : 'Qo‘shish'}
+              </button>
+            </div>
+          </div>
+          <div className="divide-y divide-[#222222] rounded-2xl bg-[#151515] border border-[#242424]">
+            {services.length === 0 ? (
+              <div className="p-6 text-center text-sm text-[#888888]">Xizmatlar yo‘q.</div>
+            ) : (
+              services.map((s) => (
+                <div key={s.id} className="p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm text-[#F5F5F5] truncate">
+                      {s.title} <span className="text-[11px] text-[#888888]">· {s.category}{s.active ? '' : ' · o‘chiq'}</span>
+                    </div>
+                    <div className="text-xs text-[#888888] tabular-nums truncate">
+                      {s.sellerName} · {formatCompact(s.price)} coin · {s.deliveryDays} kun
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button onClick={() => editService(s)} className="p-2 text-[#888888] hover:text-[#E7B94D]" aria-label="Tahrirlash">
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => deleteService(s)} className="p-2 text-[#888888] hover:text-red-400" aria-label="O‘chirish">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
@@ -275,16 +741,24 @@ export function AdminPanel() {
       {tab === 'promos' && (
         <div className="space-y-4">
           <div className="rounded-2xl bg-[#151515] border border-[#242424] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <input value={newPromoCode} onChange={(e) => setNewPromoCode(e.target.value.toUpperCase())} placeholder="PROMOKOD" className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm font-mono text-[#F5F5F5]" />
-            <input type="number" value={newPromoReward} onChange={(e) => setNewPromoReward(e.target.value)} placeholder="Mukofot" className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
-            <input type="number" value={newPromoMax} onChange={(e) => setNewPromoMax(e.target.value)} placeholder="Limit" className="h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
+            <input value={newPromoCode} onChange={(e) => setNewPromoCode(e.target.value.toUpperCase())} placeholder="PROMOKOD" className={`${inputCls} font-mono`} />
+            <input type="number" value={newPromoReward} onChange={(e) => setNewPromoReward(e.target.value)} placeholder="Mukofot" className={inputCls} />
+            <input type="number" value={newPromoMax} onChange={(e) => setNewPromoMax(e.target.value)} placeholder="Limit" className={inputCls} />
             <button onClick={addPromo} className="h-10 rounded-xl bg-[#E7B94D] text-[#090909] font-semibold text-sm">Yaratish</button>
           </div>
           <div className="divide-y divide-[#222222] rounded-2xl bg-[#151515] border border-[#242424]">
             {promos.map((p) => (
-              <div key={p.code} className="p-3.5 flex items-center justify-between text-sm">
+              <div key={p.code} className="p-3.5 flex items-center justify-between text-sm gap-3">
                 <span className="font-mono font-semibold text-[#E7B94D]">{p.code}</span>
                 <span className="text-xs text-[#888888] tabular-nums">+{formatCompact(p.reward)} coin · {p.usedCount}/{p.maxUses}</span>
+                <button
+                  onClick={async () => {
+                    await write(db.from('promo_codes').delete().eq('code', p.code), 'delete_promo', p.code, p.code, 'Promo-kod o‘chirildi.');
+                  }}
+                  className="p-2 text-[#888888] hover:text-red-400"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
             ))}
           </div>
@@ -318,31 +792,148 @@ export function AdminPanel() {
         </div>
       )}
 
-      {tab === 'settings' && (
-        <div className="rounded-2xl bg-[#151515] border border-[#242424] p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="text-xs text-[#888888] block mb-1">Standart quiz mavsumi</label>
-              <select value={defSeason} onChange={(e) => setDefSeason(e.target.value as QuizSeason)} className="w-full h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]">
-                <option value="winter">Winter (Qishki Archa)</option>
-                <option value="summer">Summer (Yozgi Orol)</option>
-              </select>
+      {tab === 'quizzes' && (
+        <div className="divide-y divide-[#222222] rounded-2xl bg-[#151515] border border-[#242424]">
+          {quizzes.length === 0 ? (
+            <div className="p-6 text-center text-sm text-[#888888]">Quizlar yo‘q.</div>
+          ) : (
+            quizzes.map((q) => (
+              <div key={q.id} className="p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm text-[#F5F5F5] truncate">{q.title}</div>
+                  <div className="text-xs text-[#888888] truncate">
+                    {q.creatorName} · {q.season} · {q.questionCount} savol · {q.attemptCount} urinish
+                  </div>
+                </div>
+                <button onClick={() => deleteQuiz(q)} className="p-2 text-[#888888] hover:text-red-400 shrink-0" aria-label="O‘chirish">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {tab === 'design' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-[#151515] border border-[#242424] p-5 space-y-4">
+            <div className="text-sm font-semibold text-[#F5F5F5]">Sayt orqa foni</div>
+            <div className="flex flex-wrap gap-2">
+              {([
+                ['default', 'Standart'],
+                ['color', 'Tayyor rang'],
+                ['image', 'Rasm'],
+              ] as Array<[BackgroundType, string]>).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setBgType(id)}
+                  className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold ${
+                    bgType === id ? 'bg-[#E7B94D] text-[#090909]' : 'bg-[#1F1F1F] border border-[#2A2A2A] text-[#888888]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <div>
-              <label className="text-xs text-[#888888] block mb-1">Referral bonusi</label>
-              <input type="number" value={refBonus} onChange={(e) => setRefBonus(e.target.value)} className="w-full h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
-            </div>
-            <div>
-              <label className="text-xs text-[#888888] block mb-1">Kunlik bonus bazasi</label>
-              <input type="number" value={dailyBase} onChange={(e) => setDailyBase(e.target.value)} className="w-full h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
-            </div>
+
+            {bgType === 'color' && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  {BG_PRESETS.map(([name, color]) => (
+                    <button
+                      key={color}
+                      onClick={() => setBgColor(color)}
+                      title={name}
+                      className={`flex items-center gap-2 px-3 h-10 rounded-xl border text-xs ${
+                        bgColor.toLowerCase() === color.toLowerCase() ? 'border-[#E7B94D] text-[#F5F5F5]' : 'border-[#2A2A2A] text-[#888888]'
+                      }`}
+                    >
+                      <span className="w-5 h-5 rounded-md border border-white/10" style={{ backgroundColor: color }} />
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-3">
+                  <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="h-10 w-14 rounded-lg bg-transparent border border-[#2A2A2A]" />
+                  <input value={bgColor} onChange={(e) => setBgColor(e.target.value)} className={`${inputCls} w-36 font-mono`} />
+                  <span className="text-xs text-[#888888]">O‘z rangingizni tanlang</span>
+                </div>
+              </div>
+            )}
+
+            {bgType === 'image' && (
+              <div className="space-y-3">
+                <input
+                  value={bgImage}
+                  onChange={(e) => setBgImage(e.target.value)}
+                  placeholder="Rasm havolasi: https://... yoki /img/..."
+                  className={`${inputCls} w-full`}
+                />
+                <div>
+                  <label className="text-xs text-[#888888] block mb-1">Asosiy rang (rasm yuklanmaguncha)</label>
+                  <div className="flex flex-wrap gap-2 items-center">
+                    {BG_PRESETS.map(([name, color]) => (
+                      <button
+                        key={color}
+                        onClick={() => setBgColor(color)}
+                        title={name}
+                        className={`w-8 h-8 rounded-lg border ${bgColor.toLowerCase() === color.toLowerCase() ? 'border-[#E7B94D]' : 'border-[#2A2A2A]'}`}
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div
+                  className="h-28 rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] flex items-center justify-center text-xs text-[#888888] bg-cover bg-center"
+                  style={bgImage.trim() ? { backgroundImage: `linear-gradient(rgba(9,9,9,0.72), rgba(9,9,9,0.88)), url("${bgImage.trim()}")` } : undefined}
+                >
+                  {bgImage.trim() ? 'Ko‘rinish' : 'Rasm havolasini kiriting'}
+                </div>
+              </div>
+            )}
           </div>
-          <div>
-            <label className="text-xs text-[#888888] block mb-1">Asosiy ekran e’loni</label>
-            <input value={announcement} onChange={(e) => setAnnouncement(e.target.value)} maxLength={240} className="w-full h-10 rounded-xl bg-[#0D0D0D] border border-[#2A2A2A] px-3 text-sm text-[#F5F5F5]" />
+
+          <div className="rounded-2xl bg-[#151515] border border-[#242424] p-5 space-y-4">
+            <div className="text-sm font-semibold text-[#F5F5F5]">Majburiy Telegram kanal obunasi</div>
+            <button
+              onClick={() => setChannelGate((v) => !v)}
+              className={`flex items-center justify-between w-full sm:w-72 px-4 h-11 rounded-xl border text-sm ${
+                channelGate ? 'bg-[#1C1A12] border-[#E7B94D]/50 text-[#E7B94D]' : 'bg-[#1F1F1F] border-[#2A2A2A] text-[#888888]'
+              }`}
+            >
+              <span>{channelGate ? 'Yoqilgan' : 'O‘chirilgan'}</span>
+              <span className={`w-10 h-6 rounded-full p-0.5 transition-colors ${channelGate ? 'bg-[#E7B94D]' : 'bg-[#2A2A2A]'}`}>
+                <span className={`block w-5 h-5 rounded-full bg-[#090909] transition-transform ${channelGate ? 'translate-x-4' : ''}`} />
+              </span>
+            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-[#888888] block mb-1">Kanal username (@siz)</label>
+                <input
+                  value={channelUsername}
+                  onChange={(e) => setChannelUsername(e.target.value)}
+                  placeholder="qazna_kanal"
+                  className={`${inputCls} w-full font-mono`}
+                />
+              </div>
+              <div>
+                <label className="text-xs text-[#888888] block mb-1">Kanal havolasi</label>
+                <input
+                  value={channelUrl}
+                  onChange={(e) => setChannelUrl(e.target.value)}
+                  placeholder="https://t.me/qazna_kanal"
+                  className={`${inputCls} w-full font-mono`}
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-[#888888] leading-relaxed">
+              Saytga kirganda foydalanuvchidan kanalga obuna bo‘lish so‘raladi. Telegram foydalanuvchilari uchun obuna bot orqali
+              tekshiriladi: botni kanalga administrator qilib qo‘shing.
+            </p>
           </div>
-          <button onClick={saveSettings} className="min-h-[42px] px-5 rounded-xl bg-[#E7B94D] text-[#090909] font-semibold text-sm">
-            Saqlash
+
+          <button onClick={saveDesign} className="min-h-[42px] px-5 rounded-xl bg-[#E7B94D] text-[#090909] font-semibold text-sm">
+            Dizayn sozlamalarini saqlash
           </button>
         </div>
       )}
@@ -359,6 +950,36 @@ export function AdminPanel() {
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {tab === 'overview' && (
+        <div className="rounded-2xl bg-[#151515] border border-[#242424] p-5 space-y-4">
+          <div className="text-sm font-semibold text-[#F5F5F5]">Platforma sozlamalari</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs text-[#888888] block mb-1">Standart quiz mavsumi</label>
+              <select value={defSeason} onChange={(e) => setDefSeason(e.target.value as QuizSeason)} className={`${inputCls} w-full px-3`}>
+                <option value="winter">Winter (Qishki Archa)</option>
+                <option value="summer">Summer (Yozgi Orol)</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-xs text-[#888888] block mb-1">Referral bonusi</label>
+              <input type="number" value={refBonus} onChange={(e) => setRefBonus(e.target.value)} className={`${inputCls} w-full`} />
+            </div>
+            <div>
+              <label className="text-xs text-[#888888] block mb-1">Kunlik bonus bazasi</label>
+              <input type="number" value={dailyBase} onChange={(e) => setDailyBase(e.target.value)} className={`${inputCls} w-full`} />
+            </div>
+          </div>
+          <div>
+            <label className="text-xs text-[#888888] block mb-1">Asosiy ekran e’loni</label>
+            <input value={announcement} onChange={(e) => setAnnouncement(e.target.value)} maxLength={240} className={`${inputCls} w-full`} />
+          </div>
+          <button onClick={saveSettings} className="min-h-[42px] px-5 rounded-xl bg-[#E7B94D] text-[#090909] font-semibold text-sm">
+            Sozlamalarni saqlash
+          </button>
         </div>
       )}
     </div>

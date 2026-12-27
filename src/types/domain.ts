@@ -119,7 +119,8 @@ export type TransactionType =
   | 'market_buy'
   | 'reward_claim'
   | 'promo'
-  | 'admin_grant';
+  | 'admin_grant'
+  | 'admin_deduct';
 
 export interface Transaction {
   id?: string;
@@ -312,11 +313,19 @@ export interface AdminLogItem {
   createdAt?: unknown;
 }
 
+export type BackgroundType = 'default' | 'color' | 'image';
+
 export interface PlatformSettings {
   defaultQuizSeason: QuizSeason;
   referralBonus: number;
   dailyBonusBase: number;
   announcement?: string;
+  channelGate?: boolean | number;
+  channelUsername?: string;
+  channelUrl?: string;
+  backgroundType?: BackgroundType;
+  backgroundColor?: string;
+  backgroundImage?: string;
   seeded: boolean;
   updatedAt?: unknown;
 }

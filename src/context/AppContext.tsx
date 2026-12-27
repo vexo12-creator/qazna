@@ -59,6 +59,7 @@ interface AppContextValue {
   recordSocialVisit: (taskId: string) => void;
   socialVisits: string[];
   refreshProfile: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
   applyProfile: (p: UserProfile) => void;
   deepQuizId: string | null;
   setDeepQuizId: (id: string | null) => void;
@@ -157,6 +158,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     applySession(session);
   }, [applySession]);
 
+  const refreshSettings = useCallback(async () => {
+    const { data } = await db.from('settings').select('*').eq('id', 'platform').maybeSingle();
+    if (data) setSettings(data as PlatformSettings);
+  }, []);
+
   // Birinchi ochilish: Telegram (bo'lsa) -> saqlangan token -> yangi guest
   useEffect(() => {
     if (bootedRef.current) return;
@@ -176,14 +182,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Ignore storage errors
       }
     }
-    void db
-      .from('settings')
-      .select('*')
-      .eq('id', 'platform')
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data) setSettings(data as PlatformSettings);
-      });
+    void refreshSettings();
 
     (async () => {
       try {
@@ -235,6 +234,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, 1000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (!settings) return;
+    const base = settings.backgroundType && settings.backgroundType !== 'default' ? settings.backgroundColor || '#090909' : '';
+    document.documentElement.style.backgroundColor = base;
+    document.body.style.backgroundColor = base;
+  }, [settings]);
 
   const effectiveMultiplier =
     profile && profile.multiplierUntil > Date.now() && profile.multiplier > 1 ? profile.multiplier : 1;
@@ -447,6 +453,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         recordSocialVisit,
         socialVisits,
         refreshProfile,
+        refreshSettings,
         applyProfile,
         deepQuizId,
         setDeepQuizId,

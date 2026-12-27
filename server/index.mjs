@@ -49,10 +49,10 @@ const AUTH_TABLES = new Set([
   'profiles', 'tasks', 'auctions', 'services', 'market_items', 'quizzes', 'clans', 'clan_members', 'settings',
 ]);
 const ADMIN_INSERT = new Set(['tasks', 'auctions', 'promo_codes', 'admin_logs', 'services', 'market_items']);
-const ADMIN_UPDATE = new Set(['tasks', 'auctions', 'promo_codes', 'orders', 'settings', 'services', 'market_items']);
-const ADMIN_DELETE = new Set(['tasks', 'auctions', 'promo_codes', 'services', 'market_items']);
+const ADMIN_UPDATE = new Set(['tasks', 'auctions', 'promo_codes', 'orders', 'settings', 'services', 'market_items', 'quizzes']);
+const ADMIN_DELETE = new Set(['tasks', 'auctions', 'promo_codes', 'services', 'market_items', 'quizzes']);
 const ADMIN_UPSERT = new Set(['settings']);
-const BOOL_COLS = new Set(['active', 'referredBy', 'referralPaid', 'seeded', 'notificationsEnabled', 'soundEnabled', 'hapticsEnabled']);
+const BOOL_COLS = new Set(['active', 'referredBy', 'referralPaid', 'seeded', 'notificationsEnabled', 'soundEnabled', 'hapticsEnabled', 'channelGate']);
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
@@ -364,6 +364,29 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
           return store.sessionPayload(user, token);
         },
 
+        'POST /api/channel/check': async () => {
+          const { user } = await requireAuth();
+          const s = await conn.get("select * from settings where id='platform'");
+          if (!s || !s.channelGate) return { ok: true };
+          const username = String(s.channelUsername || '').replace(/^@/, '').trim();
+          const url = String(s.channelUrl || '').trim() || (username ? `https://t.me/${username}` : '');
+          if (!username || !user.telegramId) return { ok: true };
+          const token = envGet('TELEGRAM_BOT_TOKEN');
+          if (!token) return { ok: true };
+          try {
+            const r = await fetch(
+              `https://api.telegram.org/bot${token}/getChatMember?chat_id=${encodeURIComponent('@' + username)}&user_id=${encodeURIComponent(user.telegramId)}`,
+            );
+            const j = await r.json();
+            if (!j?.ok) return { ok: true };
+            const status = j?.result?.status;
+            const member = status === 'creator' || status === 'administrator' || status === 'member' || (status === 'restricted' && Boolean(j.result.is_member));
+            return member ? { ok: true } : { ok: false, url, error: 'Siz hali kanalga a’zo emassiz. Avval kanalga qo‘shiling.' };
+          } catch {
+            return { ok: true };
+          }
+        },
+
         'PATCH /api/me/private': async () => {
           const { user } = await requireAuth();
           const updates = body.updates || {};
@@ -386,6 +409,7 @@ export function createHandler({ db, distDir = join(ROOT, 'dist') }) {
         upgrade_boost: (uid, a) => store.upgradeBoost(uid, a),
         claim_task: (uid, a) => store.claimTask(uid, a),
         redeem_promo: (uid, a) => store.redeemPromo(uid, a),
+        admin_adjust_coins: (uid, a) => store.adminAdjustCoins(uid, a),
         apply_referral: (uid, a) => store.applyReferral(uid, a),
         update_profile: (uid, a) => store.updateProfile(uid, a),
         buy_item: (uid, a) => store.buyItem(uid, a),

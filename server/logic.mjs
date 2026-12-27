@@ -383,6 +383,24 @@ export class Store {
     return this.save(p);
   }
 
+  async adminAdjustCoins(uid, { p_uid, p_amount, p_note = '' } = {}) {
+    if (!(await this.isAdmin(uid))) throw fail('Faqat administrator uchun.', 403);
+    const targetUid = String(p_uid || '');
+    const amount = Math.floor(Number(p_amount));
+    if (!targetUid || !Number.isFinite(amount) || amount === 0) throw fail('Summa noto‘g‘ri.');
+    const p = await this.lock(targetUid);
+    const note = String(p_note || '').trim().slice(0, 80);
+    if (amount > 0) {
+      await this.earn(p, amount, 'admin_grant', note || 'Admin coin qo‘shdi');
+    } else {
+      if (p.coins < -amount) throw fail('Foydalanuvchida yetarli coin yo‘q.');
+      p.coins += amount;
+      await this.db.run('insert into transactions(userId, type, amount, balanceAfter, note, createdAt) values (?,?,?,?,?,?)',
+        p.uid, 'admin_deduct', amount, p.coins, note || 'Admin coin ayirdi', iso());
+    }
+    return this.save(p);
+  }
+
   async applyReferral(uid, { p_code } = {}) {
     const p = await this.lock(uid);
     if (p.referredBy !== '') throw fail('Siz allaqachon referral koddan foydalangansiz.');

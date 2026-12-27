@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckSquare,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AuthSheet } from './components/AuthSheet';
 import { NicknameGate } from './components/NicknameGate';
+import { ChannelGate } from './components/ChannelGate';
 import { BrandLogo } from './components/BrandLogo';
 import { MusicToggle } from './components/MusicToggle';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -42,10 +44,28 @@ function PlatformShell() {
     displayCoins,
     activeToast,
     dismissToast,
+    settings,
   } = useApp();
 
+  const bgType = settings?.backgroundType || 'default';
+  let bgStyle: CSSProperties | undefined;
+  if (bgType === 'image' && settings?.backgroundImage) {
+    bgStyle = {
+      backgroundColor: settings.backgroundColor || '#090909',
+      backgroundImage: `linear-gradient(rgba(9,9,9,0.72), rgba(9,9,9,0.88)), url("${settings.backgroundImage}")`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+      backgroundAttachment: 'fixed',
+    };
+  } else if (bgType === 'color') {
+    bgStyle = { backgroundColor: settings?.backgroundColor || '#090909' };
+  }
+
   return (
-    <div className="min-h-screen app-bg text-[#F5F5F5] flex flex-col">
+    <div
+      className={`min-h-screen ${bgType === 'default' ? 'app-bg' : ''} text-[#F5F5F5] flex flex-col`}
+      style={bgStyle}
+    >
       {/* Top Bar Contract: 3 clean zones (Wordmark — 5 nav links — 1 primary action) */}
       <header className="sticky top-0 z-30 h-14 bg-[#090909]/90 backdrop-blur-md border-b border-[#1E1E1E]">
         <div className="w-full max-w-6xl h-full mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
@@ -170,6 +190,7 @@ function PlatformShell() {
       </AnimatePresence>
 
       <NicknameGate />
+      <ChannelGate />
       <AuthSheet />
     </div>
   );

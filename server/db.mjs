@@ -269,6 +269,12 @@ CREATE TABLE IF NOT EXISTS settings (
   referralBonus INTEGER NOT NULL DEFAULT 1500,
   dailyBonusBase INTEGER NOT NULL DEFAULT 500,
   announcement TEXT DEFAULT '',
+  channelGate INTEGER NOT NULL DEFAULT 0,
+  channelUsername TEXT NOT NULL DEFAULT '',
+  channelUrl TEXT NOT NULL DEFAULT '',
+  backgroundType TEXT NOT NULL DEFAULT 'default',
+  backgroundColor TEXT NOT NULL DEFAULT '#090909',
+  backgroundImage TEXT NOT NULL DEFAULT '',
   seeded INTEGER NOT NULL DEFAULT 1,
   updatedAt TEXT
 );
@@ -452,6 +458,19 @@ export async function openDb(target, { authToken } = {}) {
   for (const stmt of SCHEMA.split(';')) {
     const sql = stmt.trim();
     if (sql) await conn.run(sql);
+  }
+  // Eski bazaga yangi sozlama ustunlarini qo'shamiz
+  const settingCols = [
+    ['channelGate', 'INTEGER NOT NULL DEFAULT 0'],
+    ['channelUsername', "TEXT NOT NULL DEFAULT ''"],
+    ['channelUrl', "TEXT NOT NULL DEFAULT ''"],
+    ['backgroundType', "TEXT NOT NULL DEFAULT 'default'"],
+    ['backgroundColor', "TEXT NOT NULL DEFAULT '#090909'"],
+    ['backgroundImage', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  const haveSettingCols = (await conn.all('PRAGMA table_info(settings)')).map((c) => c.name);
+  for (const [name, def] of settingCols) {
+    if (!haveSettingCols.includes(name)) await conn.run(`ALTER TABLE settings ADD COLUMN "${name}" ${def}`);
   }
   await seed(conn);
 
