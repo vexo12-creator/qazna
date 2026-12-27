@@ -270,9 +270,9 @@ class Car3D {
         const exhaustGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.25, 12);
         exhaustGeo.rotateX(Math.PI / 2);
 
-        const exhaustL = new THREE.Mesh(exhaustGeo, chromeMat);
+        const exhaustL = new THREE.Mesh(exhaustGeo, this.chromeMat);
         exhaustL.position.set(-0.45, 0.26, -2.18);
-        const exhaustR = new THREE.Mesh(exhaustGeo, chromeMat);
+        const exhaustR = new THREE.Mesh(exhaustGeo, this.chromeMat);
         exhaustR.position.set(0.45, 0.26, -2.18);
 
         this.bodyGroup.add(exhaustL);

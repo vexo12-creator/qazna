@@ -1136,7 +1136,7 @@ function load3D() {
                   renderer.compile(scene, camera);
                   renderer.setAnimationLoop(animate);
                 }
-              });
+              }, (err) => console.error("KTX2 load error", path, err));
               break;
             }
           }
@@ -1270,6 +1270,7 @@ function load3D() {
 
 
   let loadStart = false;
+  window.__qzChessLoad = () => ({ texturesToLoad, texturesLoaded, SocialAlert, loadStart });
   function animate() {
     
     if (!loadStart) {
