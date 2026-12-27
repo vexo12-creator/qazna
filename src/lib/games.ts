@@ -64,6 +64,9 @@ export const GAME_META: GameMeta[] = [
   base('uno', 'UNO', 'Rangli kartalar jangi · bot va onlayn',
     'Rang yoki raqamga mos karta tashlang. +2, +4, o‘tkazib yuborish va rang tanlash bilan raqibni qiynang.',
     '🎴', '#991b1b', '#2b0808'),
+  base('mafia', 'Mafia 3D', '3D shahar · 6+ o‘yinchi · ovozli chat',
+    'Tungi 3D shaharda 6 va undan ko‘p o‘yinchi yig‘iladi. Yashirin rollar: Mafia, Doktor, Komissar va tinch aholi. Kunduzi muhokama va ovoz berish, tunda maxsus rollar ishga tushadi.',
+    '🕵️', '#4a1220', '#12060b'),
 ];
 
 export const GAME_REWARD: Record<GameKey, { div: number; perRun: number; daily: number }> = {
@@ -77,6 +80,7 @@ export const GAME_REWARD: Record<GameKey, { div: number; perRun: number; daily: 
   quoridor: { div: 1, perRun: 1200, daily: 5000 },
   xo: { div: 1, perRun: 1200, daily: 5000 },
   uno: { div: 1, perRun: 1200, daily: 5000 },
+  mafia: { div: 1, perRun: 1200, daily: 5000 },
 };
 
 /** Server bilan bir xil hisob: taxminiy coin (kunlik limitni server tekshiradi) */

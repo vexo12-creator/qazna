@@ -1,4 +1,4 @@
-// QAZNA Arena — o‘yinlar ro‘yxati
+// QAZNA Arena — o‘yinlar ro‘yxati (11 o‘yin)
 export const GAMES = [
   {
     key: 'billiards', title: 'Billiard 3D', emoji: '🎱', tagline: 'Realistik 8-sharli bilyard',
@@ -49,6 +49,11 @@ export const GAMES = [
     key: 'uno', title: 'UNO', emoji: '🎴', tagline: 'Rangli kartalar jangi',
     desc: 'Rang yoki raqamga mos karta tashlang. +2, +4, o‘tkazib yuborish va rang tanlash karta bilan raqibni qiynang.',
     from: '#991b1b', to: '#2b0808', tags: ['Karta', 'Bot', 'Onlayn'],
+  },
+  {
+    key: 'mafia', title: 'Mafia 3D', emoji: '🕵️', tagline: '3D shahar · 6+ o‘yinchi · ovozli chat',
+    desc: 'Tungi 3D shaharda 6 va undan ko‘p o‘yinchi yig‘iladi. Yashirin rollar: Mafia, Doktor, Komissar va tinch aholi. Kunduzi muhokama va ovoz berish, tunda maxsus rollar ishga tushadi.',
+    from: '#4a1220', to: '#12060b', tags: ['3D', '6+ o‘yinchi', 'Ovozli chat', 'Onlayn'],
   },
 ];
 

@@ -9,7 +9,8 @@ export type GameKey =
   | 'bomba'
   | 'quoridor'
   | 'xo'
-  | 'uno';
+  | 'uno'
+  | 'mafia';
 
 export interface GameProps {
   owned: Set<string>;

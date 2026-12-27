@@ -1,5 +1,5 @@
 // QAZNA Arena — ilova boshqaruvi: xonalar, random, bot, menyu, mukofot
-import { GAMES, GAME_MAP, OUTCOME_SCORE } from './meta.js?v=5';
+import { GAMES, GAME_MAP, OUTCOME_SCORE } from './meta.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -261,7 +261,19 @@ function showKeyMenu(key) {
       </div>
     </div>`;
   $('key-back').onclick = () => showMode(key);
-  $('create-room').onclick = () => { createRoom(key, 'key'); };
+  $('create-room').onclick = async () => {
+    if (key !== 'mafia') { createRoom(key, 'key'); return; }
+    const btn = $('create-room');
+    btn.disabled = true;
+    $('key-err').textContent = '';
+    try {
+      const room = await rpc('mafia_create', { p_mode: 'key' });
+      startMafia(room);
+    } catch (e) {
+      $('key-err').textContent = e.message || 'Xona yaratib bo‘lmadi.';
+      btn.disabled = false;
+    }
+  };
   const input = $('join-code');
   input.addEventListener('input', () => {
     input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
@@ -274,7 +286,8 @@ function showKeyMenu(key) {
     btn.disabled = true;
     $('key-err').textContent = '';
     try {
-      const room = await rpc('arena_join', { p_code: code });
+      const room = await rpc(key === 'mafia' ? 'mafia_join' : 'arena_join', { p_code: code });
+      if (key === 'mafia') { startMafia(room); return; }
       if (room.seat === 0 && room.status === 'waiting') showWaiting(room);
       else startMultiplayer(room);
     } catch (e) {
@@ -382,7 +395,50 @@ async function createRoom(key, mode) {
     if (mode === 'random') showMode(key);
   }
 }
-function startRandom(key) { createRoom(key, 'random'); }
+async function startRandom(key) {
+  if (key !== 'mafia') { createRoom(key, 'random'); return; }
+  stopPolling();
+  S.key = key;
+  showTopbar(true);
+  titleEl.textContent = GAME_MAP[key].emoji + ' ' + GAME_MAP[key].title;
+  setStatus('Tasodifiy xona qidirilmoqda...', null);
+  try {
+    const room = await rpc('mafia_random', {});
+    startMafia(room);
+  } catch (e) {
+    toast(e.message || 'Xona topib bo‘lmadi.');
+    showMode(key);
+  }
+}
+
+// ---------- Mafia 3D (6+ o‘yinchi) ----------
+async function startMafia(room) {
+  stopPolling();
+  clearStage();
+  S.room = { code: room.code, game: 'mafia' };
+  S.key = 'mafia';
+  S.mode = room.mode === 'random' ? 'random' : 'key';
+  S.seat = 0;
+  S.names = [];
+  S.screen = 'playing';
+  S.ended = false;
+  S.instReady = true;
+  S.lastVersion = Number(room.version) || 0;
+  setupTopbarForGame();
+  setStatus('Mafia 3D', null);
+  try {
+    const mod = await loadMod('mafia');
+    if (!S.room || S.room.code !== room.code || S.screen !== 'playing') return;
+    S.mod = mod;
+    const ctx = makeCtx();
+    ctx.initialRoom = room;
+    const inst = mod.mount(ctx, room);
+    S.inst = inst;
+  } catch (e) {
+    console.error(e);
+    stage.innerHTML = `<div style="position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;padding:24px;text-align:center;"><div style="font-size:38px;">⚠️</div><div style="font-weight:800;">O‘yin yuklanmadi</div><div style="font-size:12px;color:#9aa5b8;">${esc(e?.message || 'Xatolik')}</div><button class="btn small" onclick="location.reload()">Qayta yuklash</button></div>`;
+  }
+}
 
 // ---------- Game lifecycle ----------
 function makeCtx() {
@@ -399,6 +455,7 @@ function makeCtx() {
     finish: (outcome) => finishGame(outcome),
     setStatus: (text, turn) => setStatus(text, turn),
     toast,
+    rpc,
     roomCode: S.room?.code || '',
   };
 }
@@ -415,7 +472,7 @@ function setupTopbarForGame() {
 }
 
 async function loadMod(key) {
-  return import('./games/' + key + '.js?v=5');
+  return import('./games/' + key + '.js?v=6');
 }
 
 async function startBot(key) {
@@ -574,10 +631,12 @@ function finishGame(outcome) {
   const [title, cls, sub] = titles[outcome] || titles.lose;
   const embedded = window.parent && window.parent !== window;
   const [a, b] = S.names;
+  const subText = key === 'mafia' ? `${sub}${embedded ? '' : `<br><span style="color:#E7B94D;font-weight:700;">+${score} ball</span>`}`
+    : `${esc(a)} ${S.mode === 'bot' && S.seat === 0 ? '' : 'vs'} ${esc(b)}<br>${sub}${embedded ? '' : `<br><span style="color:#E7B94D;font-weight:700;">+${score} ball</span>`}`;
   showModal({
     emoji: outcome === 'win' ? '🏆' : outcome === 'draw' ? '🤝' : '💔',
     title, titleClass: cls,
-    sub: `${esc(a)} ${S.mode === 'bot' && S.seat === 0 ? '' : 'vs'} ${esc(b)}<br>${sub}${embedded ? '' : `<br><span style="color:#E7B94D;font-weight:700;">+${score} ball</span>`}`,
+    sub: subText,
     actions: [
       { label: '🔁 Yana o‘ynash', cls: 'btn', fn: () => { hideModal(); showMode(key); } },
       { label: 'Boshqa o‘yinlar', cls: 'btn ghost', fn: () => { hideModal(); showLobby(); } },
@@ -618,7 +677,7 @@ backBtn.addEventListener('click', async () => {
     const room = S.room;
     const key = S.key;
     stopGame();
-    if (room) { try { await rpc('arena_leave', { p_code: room.code }); } catch { /* ignore */ } }
+    if (room) { try { await rpc(key === 'mafia' ? 'mafia_leave' : 'arena_leave', { p_code: room.code }); } catch { /* ignore */ } }
     S.key = key;
     showMode(key);
   }

@@ -306,6 +306,37 @@ CREATE TABLE IF NOT EXISTS game_rooms (
   updatedAt INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_game_rooms_lookup ON game_rooms(game, mode, status, updatedAt);
+
+CREATE TABLE IF NOT EXISTS mafia_rooms (
+  id TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'key',
+  status TEXT NOT NULL DEFAULT 'waiting',
+  hostId TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT '{}',
+  version INTEGER NOT NULL DEFAULT 0,
+  seen INTEGER NOT NULL DEFAULT 0,
+  createdAt INTEGER NOT NULL,
+  updatedAt INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mafia_rooms_lookup ON mafia_rooms(mode, status, updatedAt);
+
+CREATE TABLE IF NOT EXISTS mafia_members (
+  roomId TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT 'O‘yinchi',
+  joinedAt INTEGER NOT NULL,
+  PRIMARY KEY (roomId, uid)
+);
+
+CREATE TABLE IF NOT EXISTS mafia_actions (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  roomId TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}',
+  createdAt INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mafia_actions_room ON mafia_actions(roomId, seq);
 `;
 
 const WINTER_QUESTIONS = JSON.stringify([

@@ -86,6 +86,7 @@ export const GAME_RULES = {
   quoridor: { div: 1, perRun: 1200, daily: 5000, title: 'Quoridor 3D' },
   xo: { div: 1, perRun: 1200, daily: 5000, title: 'X-O 3D' },
   uno: { div: 1, perRun: 1200, daily: 5000, title: 'UNO' },
+  mafia: { div: 1, perRun: 1200, daily: 5000, title: 'Mafia 3D' },
 };
 export const GAME_ITEMS = {
   chess: { double: 6000, easy: 4000 },
@@ -98,6 +99,7 @@ export const GAME_ITEMS = {
   quoridor: { double: 6000, easy: 4000 },
   xo: { double: 6000, easy: 4000 },
   uno: { double: 6000, easy: 4000 },
+  mafia: { double: 6000, easy: 4000 },
 };
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -602,6 +604,159 @@ export class Store {
     } else {
       await this.db.run("update game_rooms set status = 'done', updatedAt = ? where id = ?", now(), code);
     }
+    return { ok: true };
+  }
+
+  // ---------- Mafia 3D: 6+ o‘yinchi, avtomatik moderator (host) ----------
+  async mafiaIsMember(code, uid) {
+    const room = await this.db.get('select * from mafia_rooms where id = ?', code);
+    if (!room) return { room: null, member: false };
+    if (room.hostId === uid) return { room, member: true };
+    const mem = await this.db.get('select 1 as x from mafia_members where roomId = ? and uid = ? limit 1', code, uid);
+    return { room, member: !!mem };
+  }
+
+  async mafiaActions(code, after, limit = 200) {
+    const rows = await this.db.all('select seq, uid, kind, data from mafia_actions where roomId = ? and seq > ? order by seq asc limit ?', code, Number(after) || 0, limit);
+    return rows.map((r) => ({ seq: Number(r.seq), uid: r.uid, kind: r.kind, data: parseRoomState(r.data) }));
+  }
+
+  async mafiaView(room, uid, actions) {
+    let state = parseRoomState(room.state);
+    if (!state || typeof state !== 'object') state = {};
+    const roles = state.roles && typeof state.roles === 'object' ? state.roles : {};
+    const myRole = roles[uid] || '';
+    const you = { uid, role: myRole, mafiaTeam: myRole === 'mafia' ? Object.keys(roles).filter((k) => roles[k] === 'mafia') : [] };
+    delete state.roles;
+    delete state.night;
+    const isHost = room.hostId === uid;
+    const out = {
+      code: room.id, mode: room.mode, status: room.status, hostId: room.hostId, isHost,
+      version: Number(room.version) || 0, state, you,
+    };
+    if (isHost && actions) out.actions = actions;
+    return out;
+  }
+
+  async mafiaCreate(uid, { p_mode } = {}) {
+    const mode = p_mode === 'random' ? 'random' : 'key';
+    const profile = await this.getProfileRow(uid);
+    if (!profile) throw fail('Profil topilmadi.');
+    const t = now();
+    await this.db.run('delete from mafia_members where roomId in (select id from mafia_rooms where updatedAt < ?)', t - 3 * 3600 * 1000);
+    await this.db.run('delete from mafia_actions where roomId in (select id from mafia_rooms where updatedAt < ?)', t - 3 * 3600 * 1000);
+    await this.db.run('delete from mafia_rooms where updatedAt < ?', t - 3 * 3600 * 1000);
+    let code = '';
+    for (let i = 0; i < 8; i += 1) {
+      const candidate = roomCode(5);
+      const exists = await this.db.get('select 1 as x from mafia_rooms where id = ?', candidate);
+      if (!exists) { code = candidate; break; }
+    }
+    if (!code) throw fail('Xona yaratib bo‘lmadi. Qayta urinib ko‘ring.');
+    const name = String(profile.displayName || 'O‘yinchi').slice(0, 24);
+    await this.db.run(
+      'insert into mafia_rooms(id, mode, status, hostId, state, version, seen, createdAt, updatedAt) values (?,?,?,?,?,?,?,?,?)',
+      code, mode, 'waiting', uid, '{}', 0, 0, t, t,
+    );
+    await this.db.run('insert into mafia_members(roomId, uid, name, joinedAt) values (?,?,?,?)', code, uid, name, t);
+    await this.db.run('insert into mafia_actions(roomId, uid, kind, data, createdAt) values (?,?,?,?,?)', code, uid, 'join', JSON.stringify({ name, host: true }), t);
+    return this.mafiaPoll(uid, { p_code: code });
+  }
+
+  async mafiaJoin(uid, { p_code } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    if (!code) throw fail('Xona kalitini kiriting.');
+    const { room, member } = await this.mafiaIsMember(code, uid);
+    if (!room) throw fail('Bunday kalitli xona topilmadi.');
+    if (room.status === 'done') throw fail('Bu xona yopilgan. Boshqa kalit bilan urinib ko‘ring.');
+    if (!member) {
+      const profile = await this.getProfileRow(uid);
+      if (!profile) throw fail('Profil topilmadi.');
+      const t = now();
+      const name = String(profile.displayName || 'O‘yinchi').slice(0, 24);
+      await this.db.run('insert or ignore into mafia_members(roomId, uid, name, joinedAt) values (?,?,?,?)', code, uid, name, t);
+      await this.db.run('insert into mafia_actions(roomId, uid, kind, data, createdAt) values (?,?,?,?,?)', code, uid, 'join', JSON.stringify({ name }), t);
+      await this.db.run('update mafia_rooms set version = version + 1, updatedAt = ? where id = ?', t, code);
+    }
+    return this.mafiaPoll(uid, { p_code: code });
+  }
+
+  async mafiaRandom(uid, {} = {}) {
+    const fresh = now() - 10 * 60 * 1000;
+    const waiting = await this.db.get(
+      "select r.* from mafia_rooms r where r.mode = 'random' and r.status = 'waiting' and r.hostId != ? and r.updatedAt > ? and (select count(*) from mafia_members m where m.roomId = r.id) < 6 order by r.updatedAt asc limit 1",
+      uid, fresh,
+    );
+    if (waiting) return this.mafiaJoin(uid, { p_code: waiting.id });
+    return this.mafiaCreate(uid, { p_mode: 'random' });
+  }
+
+  async mafiaAction(uid, { p_code, p_kind, p_data } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    const kind = String(p_kind || '').slice(0, 24);
+    if (!kind) throw fail('Amal noto‘g‘ri.');
+    const { room, member } = await this.mafiaIsMember(code, uid);
+    if (!room) throw fail('Xona topilmadi yoki yopilgan.');
+    if (!member) throw fail('Siz bu xonaning a’zosi emassiz.');
+    if (room.status === 'done') throw fail('O‘yin tugagan.');
+    let dataStr;
+    try { dataStr = JSON.stringify(p_data ?? {}); } catch { dataStr = '{}'; }
+    if (dataStr.length > 16000) throw fail('Amal juda katta.');
+    const t = now();
+    await this.db.run('insert into mafia_actions(roomId, uid, kind, data, createdAt) values (?,?,?,?,?)', code, uid, kind, dataStr, t);
+    await this.db.run('update mafia_rooms set version = version + 1, updatedAt = ? where id = ?', t, code);
+    return { ok: true };
+  }
+
+  async mafiaSet(uid, { p_code, p_state, p_seen, p_status } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    const room = await this.db.get('select * from mafia_rooms where id = ?', code);
+    if (!room) throw fail('Xona topilmadi yoki yopilgan.');
+    if (room.hostId !== uid) throw fail('Faqat xona egasi holatni yangilay oladi.');
+    let stateStr;
+    try { stateStr = JSON.stringify(p_state ?? {}); } catch { throw fail('O‘yin holati noto‘g‘ri.'); }
+    if (stateStr.length > 120000) throw fail('O‘yin holati juda katta.');
+    const seen = Math.max(Number(room.seen) || 0, Number(p_seen) || 0);
+    const st = p_status === 'playing' ? 'playing' : p_status === 'done' ? 'done' : 'waiting';
+    const t = now();
+    await this.db.run('update mafia_rooms set state = ?, status = ?, version = version + 1, seen = ?, updatedAt = ? where id = ?', stateStr, st, seen, t, code);
+    if (seen > 0) await this.db.run('delete from mafia_actions where roomId = ? and seq <= ?', code, seen);
+    return this.mafiaPoll(uid, { p_code: code, p_after: seen });
+  }
+
+  async mafiaPoll(uid, { p_code, p_after } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    const { room, member } = await this.mafiaIsMember(code, uid);
+    if (!room) throw fail('Xona topilmadi yoki yopilgan.');
+    if (!member) throw fail('Siz bu xonaning a’zosi emassiz.');
+    let actions = null;
+    if (room.hostId === uid) {
+      const after = p_after === undefined || p_after === null ? Number(room.seen) || 0 : Number(p_after) || 0;
+      actions = await this.mafiaActions(code, after);
+    }
+    return this.mafiaView(room, uid, actions);
+  }
+
+  async mafiaLeave(uid, { p_code } = {}) {
+    const code = String(p_code || '').trim().toUpperCase();
+    const room = await this.db.get('select * from mafia_rooms where id = ?', code);
+    if (!room) return { ok: true };
+    const t = now();
+    if (room.hostId === uid) {
+      if (room.status === 'waiting') {
+        await this.db.run('delete from mafia_actions where roomId = ?', code);
+        await this.db.run('delete from mafia_members where roomId = ?', code);
+        await this.db.run('delete from mafia_rooms where id = ?', code);
+      } else {
+        await this.db.run("update mafia_rooms set status = 'done', version = version + 1, updatedAt = ? where id = ?", t, code);
+      }
+      return { ok: true };
+    }
+    const mem = await this.db.get('select 1 as x from mafia_members where roomId = ? and uid = ? limit 1', code, uid);
+    if (!mem) return { ok: true };
+    await this.db.run('insert into mafia_actions(roomId, uid, kind, data, createdAt) values (?,?,?,?,?)', code, uid, 'leave', '{}', t);
+    await this.db.run('delete from mafia_members where roomId = ? and uid = ?', code, uid);
+    await this.db.run('update mafia_rooms set version = version + 1, updatedAt = ? where id = ?', t, code);
     return { ok: true };
   }
 
