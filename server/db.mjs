@@ -482,8 +482,14 @@ export async function openDb(target, { authToken } = {}) {
 function envVal(name) {
   if (process.env[name]) return process.env[name];
   const want = name.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const norm = (k) => k.replace(/[^a-z0-9]/gi, '').toLowerCase();
   for (const [k, v] of Object.entries(process.env)) {
-    if (v && k.replace(/[^a-z0-9]/gi, '').toLowerCase() === want) return v;
+    if (v && norm(k) === want) return v;
+  }
+  // Vercel Turso integratsiyasi nom oldiga baza nomini qo'shishi mumkin:
+  // masalan QAZNA_TURSO_DATABASE_URL, QAZNA_TURSO_AUTH_TOKEN.
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v && norm(k).endsWith(want)) return v;
   }
   return '';
 }
